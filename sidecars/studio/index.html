@@ -182,6 +182,30 @@
     .hidden { display: none !important; }
     label.switch { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--muted); cursor: pointer; }
     label.switch input { width: auto; }
+    /* 工作区绑定 Tab（三段式卡片）专用样式 */
+    .badge.muted { background: rgba(146,160,184,0.16); color: var(--muted); }
+    .badge.danger { background: rgba(255,107,122,0.16); color: var(--danger); }
+    .ws-row { align-items: flex-start; flex-wrap: wrap; cursor: default; }
+    .ws-row:hover { transform: none; }
+    .ws-row .badge {
+      display: inline-block;
+      max-width: 100%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      vertical-align: middle;
+    }
+    .ws-main { flex: 1 1 240px; min-width: 0; }
+    .ws-main strong { word-break: break-word; }
+    .ws-path {
+      margin-top: 2px;
+      font-size: 11.5px;
+      color: var(--muted);
+      line-height: 1.45;
+      word-break: break-all;
+      overflow-wrap: anywhere;
+    }
+    .ws-select { flex: 0 0 auto; }
   </style>
 </head>
 <body>
@@ -236,9 +260,24 @@
 
     <!-- TAB 2: 工作区绑定 -->
     <section id="tab-workspaces" class="card-list hidden">
+      <!-- 卡片一：官方工作区 · 特例人设 -->
       <div class="card">
-        <strong>为工作区指定专属人设</strong>
-        <div class="meta" style="margin:4px 0 10px;">优先级：工作区绑定（写入 .agents/rules/soul-md.md） → 全局默认人设卡</div>
+        <div class="row between" style="margin-bottom:6px;">
+          <strong>本机 Antigravity 工作区 · 特例人设</strong>
+          <span class="badge" id="ws-default-badge">全局默认：加载中...</span>
+        </div>
+        <div class="meta" style="margin:0 0 10px;">
+          未设置的工作区默认沿用全局默认人设卡；修改下方选项即自动生效（同步写入工作区规则，并在新旧对话中通过 Hook 自动覆盖）。
+        </div>
+        <div id="ws-agy-list" class="card-list"></div>
+      </div>
+
+      <!-- 卡片二：自定义路径特例绑定 -->
+      <div class="card">
+        <strong>自定义路径特例绑定（可选）</strong>
+        <div class="meta" style="margin:4px 0 10px;">
+          可手动填写不在官方工作区列表中的任意目录；会自动去除复制路径自带的引号。
+        </div>
         <div class="row" style="margin-bottom:8px;">
           <input id="ws-path" placeholder="工作区绝对路径，例如 /path/to/project 或 D:\Projects\my-app" />
         </div>
@@ -247,8 +286,10 @@
           <button class="primary" onclick="bindWorkspace()">保存绑定</button>
         </div>
       </div>
+
+      <!-- 卡片三：自定义 / 异常绑定记录 -->
       <div class="card">
-        <strong style="display:block;margin-bottom:8px;">已绑定工作区</strong>
+        <strong style="display:block;margin-bottom:8px;">自定义 / 异常绑定记录</strong>
         <div id="ws-list" class="card-list"></div>
       </div>
     </section>
@@ -632,33 +673,139 @@
       }
     }
 
-    function renderWorkspaces() {
-      const sel = document.getElementById("ws-card");
-      const prevVal = sel.value;
-      sel.innerHTML = state.cards.map((c) => `<option value="${escapeHtml(c.name)}">${escapeHtml(c.name)}</option>`).join("")
-        + '<option value="__none__">（此工作区禁用人设）</option>';
-      if (prevVal && [...sel.options].some((o) => o.value === prevVal)) {
-        sel.value = prevVal;
+    const WS_INHERIT = "__inherit__";
+    const WS_NONE = "__none__";
+
+    function wsInheritLabel() {
+      return "跟随全局默认" + (state.defaultCard ? `（${state.defaultCard}）` : "（未启用）");
+    }
+
+    // 构建单个工作区的人设下拉（复用原生 select，AzureSelect 会自动接管并同步 change 事件）
+    function buildWsSelect(workspace, currentCard) {
+      const sel = document.createElement("select");
+      sel.className = "ws-select";
+      sel.style.minWidth = "190px";
+      sel.style.maxWidth = "250px";
+      const opts = [`<option value="${WS_INHERIT}">${escapeHtml(wsInheritLabel())}</option>`]
+        .concat(state.cards.map((c) => `<option value="${escapeHtml(c.name)}">${escapeHtml(c.name)}</option>`))
+        .concat([`<option value="${WS_NONE}">（此工作区禁用人设）</option>`]);
+      sel.innerHTML = opts.join("");
+      const target = currentCard || WS_INHERIT;
+      if ([...sel.options].some((o) => o.value === target)) sel.value = target;
+      else sel.value = WS_INHERIT;
+      if (!workspace.primaryPath) {
+        sel.disabled = true;
+        sel.title = "该工作区暂无本地目录";
       }
-      const list = document.getElementById("ws-list");
-      list.innerHTML = "";
-      const entries = Object.entries(state.workspaceCards || {});
-      if (!entries.length) {
-        list.innerHTML = '<div class="meta">暂无工作区专属绑定，当前全部继承默认人设卡。</div>';
+      sel.addEventListener("change", () => setAgyWorkspaceCard(workspace, sel.value));
+      return sel;
+    }
+
+    async function setAgyWorkspaceCard(workspace, nextVal) {
+      const targetPath = (nextVal === WS_INHERIT && workspace.boundRawKey) ? workspace.boundRawKey : workspace.primaryPath;
+      if (!targetPath) {
+        toast("该工作区暂无本地目录");
         return;
       }
-      for (const [ws, card] of entries) {
+      try {
+        const res = await api("/api/workspace", {
+          method: "POST",
+          body: JSON.stringify({ workspace: targetPath, card: nextVal })
+        });
+        if (res && res.warning) {
+          toast("⚠ " + res.warning);
+        } else if (nextVal === WS_INHERIT) {
+          toast("已恢复跟随全局默认");
+        } else if (nextVal === WS_NONE) {
+          toast(`已将工作区「${workspace.name}」设为人设禁用`);
+        } else {
+          toast(`已将工作区「${workspace.name}」设为 ${nextVal}`);
+        }
+        await refreshAll();
+      } catch (e) {
+        toast("设置失败：" + e.message);
+        await refreshAll();
+      }
+    }
+
+    function renderAgyWorkspaces() {
+      const badge = document.getElementById("ws-default-badge");
+      if (badge) badge.textContent = "全局默认：" + (state.defaultCard || "未启用");
+      const list = document.getElementById("ws-agy-list");
+      if (!list) return;
+      list.innerHTML = "";
+      const items = Array.isArray(state.antigravityWorkspaces) ? state.antigravityWorkspaces : [];
+      if (!items.length) {
+        list.innerHTML = '<div class="meta">未检测到本机 Antigravity 官方工作区，可在下方「自定义路径特例绑定」手动添加。</div>';
+        return;
+      }
+      for (const w of items) {
         const row = document.createElement("div");
-        row.className = "card-item";
-        row.innerHTML = `
-          <div>
-            <strong>${escapeHtml(ws)}</strong>
-            <div class="meta">绑定人设：${card === "__none__" ? "禁用人设" : escapeHtml(card)}</div>
-          </div>
-          <button class="danger" onclick="unbindWorkspace('${escapeJs(ws)}')">解绑</button>
+        row.className = "card-item ws-row";
+        const badges = [];
+        if (w.boundCard === WS_NONE) badges.push('<span class="badge">已禁用人设</span>');
+        else if (w.boundCard) badges.push(`<span class="badge">特例：${escapeHtml(w.boundCard)}</span>`);
+        else badges.push('<span class="badge muted">跟随全局默认</span>');
+        if (!w.exists) badges.push('<span class="badge danger">目录不存在</span>');
+        const left = document.createElement("div");
+        left.className = "ws-main";
+        left.innerHTML = `
+          <div class="row"><strong>${escapeHtml(w.name)}</strong>${badges.join("")}</div>
+          <div class="ws-path">${w.primaryPath ? escapeHtml(w.primaryPath) : "（暂无关联本地目录）"}</div>
         `;
+        row.appendChild(left);
+        row.appendChild(buildWsSelect(w, w.boundCard));
         list.appendChild(row);
       }
+    }
+
+    function renderWorkspaceBindings() {
+      const list = document.getElementById("ws-list");
+      if (!list) return;
+      list.innerHTML = "";
+      const all = Array.isArray(state.workspaceBindings) ? state.workspaceBindings : [];
+      const extras = all.filter((b) => !b.workspaceName || b.looksBroken || !b.exists);
+      if (!extras.length) {
+        list.innerHTML = '<div class="meta">没有额外的自定义绑定，且全部工作区路径正常。</div>';
+        return;
+      }
+      for (const b of extras) {
+        const abnormal = Boolean(b.looksBroken || !b.exists);
+        const row = document.createElement("div");
+        row.className = "card-item ws-row";
+        const badge = abnormal
+          ? '<span class="badge danger">⚠ 路径不存在或格式异常</span>'
+          : '<span class="badge muted">自定义路径</span>';
+        const cardText = b.card === WS_NONE ? "禁用人设" : escapeHtml(b.card || "");
+        const left = document.createElement("div");
+        left.className = "ws-main";
+        left.innerHTML = `
+          <div class="row"><strong>${b.workspaceName ? escapeHtml(b.workspaceName) : "自定义绑定"}</strong>${badge}</div>
+          <div class="ws-path">${escapeHtml(b.path || b.rawKey || "")}</div>
+          <div class="meta">绑定人设：${cardText}${b.ruleSynced ? " · 规则已同步" : ""}</div>
+        `;
+        const btn = document.createElement("button");
+        btn.className = "danger";
+        btn.textContent = abnormal ? "清理" : "解绑";
+        btn.onclick = () => unbindWorkspace(b.rawKey);
+        row.appendChild(left);
+        row.appendChild(btn);
+        list.appendChild(row);
+      }
+    }
+
+    function renderWorkspaces() {
+      const sel = document.getElementById("ws-card");
+      if (sel) {
+        const prevVal = sel.value;
+        sel.innerHTML = state.cards.map((c) => `<option value="${escapeHtml(c.name)}">${escapeHtml(c.name)}</option>`).join("")
+          + `<option value="${WS_NONE}">（此工作区禁用人设）</option>`;
+        if (prevVal && [...sel.options].some((o) => o.value === prevVal)) {
+          sel.value = prevVal;
+        }
+      }
+      renderAgyWorkspaces();
+      renderWorkspaceBindings();
     }
 
     async function bindWorkspace() {
@@ -666,8 +813,9 @@
       const card = document.getElementById("ws-card").value;
       if (!workspace) return toast("请填写工作区路径");
       try {
-        await api("/api/workspace", { method: "POST", body: JSON.stringify({ workspace, card }) });
-        toast("已保存工作区绑定");
+        const res = await api("/api/workspace", { method: "POST", body: JSON.stringify({ workspace, card }) });
+        if (res && res.warning) toast("⚠ " + res.warning);
+        else toast("已保存工作区绑定");
         document.getElementById("ws-path").value = "";
         await refreshAll();
       } catch (e) {
@@ -676,8 +824,13 @@
     }
 
     async function unbindWorkspace(workspace) {
-      await api("/api/workspace", { method: "POST", body: JSON.stringify({ workspace, card: "__inherit__" }) });
-      toast("已取消工作区绑定");
+      try {
+        const res = await api("/api/workspace", { method: "POST", body: JSON.stringify({ workspace, card: WS_INHERIT }) });
+        if (res && res.warning) toast("⚠ " + res.warning);
+        else toast("已取消工作区绑定");
+      } catch (e) {
+        toast("解绑失败：" + e.message);
+      }
       await refreshAll();
     }
 
