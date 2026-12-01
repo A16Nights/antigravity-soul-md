@@ -81,7 +81,7 @@ Always-on <code>core.md</code> + topical <code>topics/*.md</code> with <code>per
 - **Compact Anchor Blocks**: Mark concise identity anchors with `<!-- soul-md-anchor-start --> ... <!-- soul-md-anchor-end -->` (auto-extracts the leading core block when omitted).
 - **External-Model Guard (`external-model-guard`)**: Detects the active primary model before each turn—injecting identity anchors + `core.md` for external custom models to stop persona drift, while skipping redundant injection on native Antigravity models. Toggleable in the top bar.
 
-### 3. Per-Workspace Persona Override (Upgraded in `v2.4.0`)
+### 3. Per-Workspace Persona Override (Upgraded in `v2.4.1`)
 - **Visual Antigravity Workspace Picker**: The **Workspace Bindings** tab automatically discovers all local Antigravity workspaces (`~/.gemini/config/projects/*.json`) and provides a per-workspace dropdown to choose **Follow Global Default / Any Persona Card / Disable Persona** with instant save (while keeping a manual path input that strips quotes / `file:///` URIs and highlights broken entries for one-click cleanup).
 - **Dual-Layer Reliable Override (Native & External Models)**:
   - Writes `<workspace>/.agents/rules/soul-md.md` with `trigger: always_on` and an explicit override header, while adding a precedence preamble to global `rules/AGENTS.md` so workspace overrides never conflict with global default cards;
