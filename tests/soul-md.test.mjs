@@ -21,7 +21,7 @@ test("SoulStore persona CRUD, switching, workspace override, and layered memorie
     // Starter cards created automatically
     const initList = store.listCards();
     assert.equal(initList.defaultCard, "默认工程助手");
-    assert.ok(initList.cards.some((c) => c.name === "温柔日常助手"));
+    assert.ok(initList.cards.some((c) => c.name === "冷静工程助手"));
 
     // Create & switch card
     store.saveCard("代码审查官", "# 人设卡：代码审查官\n\n- 严格检查边界条件与并发安全。\n");
@@ -31,10 +31,10 @@ test("SoulStore persona CRUD, switching, workspace override, and layered memorie
     assert.ok(globalRule.includes("严格检查边界条件"));
 
     // Workspace binding & unbinding
-    store.setWorkspaceCard(tmpWs, "温柔日常助手");
+    store.setWorkspaceCard(tmpWs, "冷静工程助手");
     const wsRulePath = path.join(tmpWs, ".agents", "rules", "soul-md.md");
     assert.ok(fs.existsSync(wsRulePath));
-    assert.ok(fs.readFileSync(wsRulePath, "utf8").includes("温柔日常助手"));
+    assert.ok(fs.readFileSync(wsRulePath, "utf8").includes("冷静工程助手"));
 
     store.setWorkspaceCard(tmpWs, "__inherit__");
     assert.equal(fs.existsSync(wsRulePath), false);
@@ -117,4 +117,13 @@ test("Soul.md MCP stdio server (10 tools) and Studio Sidecar HTTP server", async
   } finally {
     fs.rmSync(tmpData, { recursive: true, force: true, maxRetries: 6, retryDelay: 100 });
   }
+});
+
+test("Wave1 P0: buildAnchor parses explicit anchor block and appends core memory", async () => {
+  const { buildAnchor } = await import("../hooks/pre-invocation.mjs");
+  const card = "# 标题\n<!-- soul-md-anchor-start -->\n始终保持极简工程口吻\n<!-- soul-md-anchor-end -->\n其他长文本";
+  const out = buildAnchor("测试卡", card, "- 偏好 TypeScript 严格模式");
+  assert.ok(out.includes("始终保持极简工程口吻"));
+  assert.ok(!out.includes("其他长文本"));
+  assert.ok(out.includes("偏好 TypeScript 严格模式"));
 });

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { SoulStore, CARDS_DIR, resolveWorkspaceBinding } from "../lib/store.mjs";
 import { TurnDedupStore, buildFingerprint } from "../lib/turn-dedup.mjs";
 import { isExternalModel } from "../lib/external-model-guard.mjs";
@@ -18,7 +19,7 @@ function readStdin() {
   });
 }
 
-function buildAnchor(cardName, cardContent) {
+export function buildAnchor(cardName, cardContent, coreMemoryContent = "") {
   if (cardName === "__none__") {
     return [
       "[Soul.md 底层身份锚 · 当前工作区已禁用人设]",
@@ -26,12 +27,29 @@ function buildAnchor(cardName, cardContent) {
     ].join("\n");
   }
 
-  const lines = String(cardContent || "")
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter((l) => l && !l.startsWith("<!--"));
-  const summary = lines.slice(0, 8).join("\n").slice(0, 360);
-  return `[Soul.md 底层身份锚 · 当前生效人设：${cardName}]\n请严格保持「${cardName}」人设（若与全局默认人设冲突，以当前工作区专属人设为准）：\n${summary}`;
+  const raw = String(cardContent || "");
+  const anchorMatch = raw.match(/<!--\s*soul-md-anchor-start\s*-->([\s\S]*?)<!--\s*soul-md-anchor-end\s*-->/i);
+  let summary = "";
+  if (anchorMatch && anchorMatch[1].trim()) {
+    summary = anchorMatch[1].trim().slice(0, 600);
+  } else {
+    const lines = raw
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l && !l.startsWith("<!--"));
+    summary = lines.slice(0, 8).join("\n").slice(0, 360);
+  }
+
+  const sections = [
+    `[Soul.md 底层身份锚 · 当前生效人设：${cardName}]`,
+    `请严格保持「${cardName}」人设（若与全局默认人设冲突，以当前工作区专属人设为准）：`,
+    summary
+  ];
+  const coreTrimmed = String(coreMemoryContent || "").trim();
+  if (coreTrimmed) {
+    sections.push(`[核心记忆摘要]\n${coreTrimmed.slice(0, 400)}`);
+  }
+  return sections.join("\n");
 }
 
 async function main() {
@@ -72,9 +90,16 @@ async function main() {
         const safeCard = String(activeCard).trim().replace(/[<>:"/\\|?*\x00-\x1f]/g, "");
         if (safeCard && safeCard !== "." && safeCard !== ".." && !safeCard.includes("..")) {
           safeKey = safeCard;
-          const cardPath = path.join(CARDS_DIR, `${safeCard}.md`);
+          const cardPath = store.cardPath(safeCard);
           const cardContent = fs.existsSync(cardPath) ? fs.readFileSync(cardPath, "utf8") : "";
-          anchorText = buildAnchor(safeCard, cardContent);
+          let coreMemory = "";
+          if (cfg.memory?.inject !== false && !(cfg.memory?.disabledCards || []).includes(safeCard)) {
+            try {
+              const coreRes = store.memoryRead({ topic: "core", card: safeCard });
+              if (coreRes?.exists && coreRes.content) coreMemory = coreRes.content;
+            } catch {}
+          }
+          anchorText = buildAnchor(safeCard, cardContent, coreMemory);
         }
       }
 
@@ -112,6 +137,14 @@ async function main() {
   process.stdout.write(JSON.stringify(output) + "\n");
 }
 
-main().catch(() => {
-  process.stdout.write("{}\n");
-});
+const isDirectRun =
+  Boolean(process.argv[1]) &&
+  (process.platform === "win32"
+    ? path.resolve(process.argv[1]).toLowerCase() === fileURLToPath(import.meta.url).toLowerCase()
+    : path.resolve(process.argv[1]) === fileURLToPath(import.meta.url));
+
+if (isDirectRun) {
+  main().catch(() => {
+    process.stdout.write("{}\n");
+  });
+}
