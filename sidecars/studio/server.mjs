@@ -8,8 +8,9 @@ import fs from "node:fs";
 import path from "node:path";
 import http from "node:http";
 import crypto from "node:crypto";
+import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { SoulStore } from "../../lib/store.mjs";
+import { SoulStore, CARDS_DIR } from "../../lib/store.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const HTML_PATH = path.join(__dirname, "index.html");
@@ -97,6 +98,27 @@ function checkAuth(req, url) {
   return safeTokenEqual(hdr, TOKEN) || safeTokenEqual(q, TOKEN);
 }
 
+function openDirectoryInExplorer(dirPath) {
+  const target = path.resolve(String(dirPath || ""));
+  if (!target) throw new Error("无效的目录路径");
+  if (!fs.existsSync(target)) {
+    fs.mkdirSync(target, { recursive: true });
+  }
+  const cmd =
+    process.platform === "win32"
+      ? "explorer.exe"
+      : process.platform === "darwin"
+        ? "open"
+        : "xdg-open";
+  const child = spawn(cmd, [target], {
+    detached: true,
+    stdio: "ignore"
+  });
+  child.on("error", () => {});
+  child.unref();
+  return target;
+}
+
 let actualPort = PORT;
 
 const server = http.createServer(async (req, res) => {
@@ -158,7 +180,12 @@ const server = http.createServer(async (req, res) => {
         const webUrl = TOKEN
           ? `http://127.0.0.1:${actualPort}/?token=${encodeURIComponent(TOKEN)}`
           : `http://127.0.0.1:${actualPort}/`;
-        sendJson(res, 200, { ...store.listCards(), webUrl });
+        sendJson(res, 200, { ...store.listCards(), cardsDir: CARDS_DIR, webUrl });
+        return;
+      }
+      if (req.method === "POST" && pathname === "/api/cards/open-dir") {
+        const opened = openDirectoryInExplorer(CARDS_DIR);
+        sendJson(res, 200, { ok: true, path: opened });
         return;
       }
       if (req.method === "GET" && pathname === "/api/card") {

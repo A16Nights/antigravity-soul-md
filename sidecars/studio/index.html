@@ -239,6 +239,7 @@
         <div class="row between" style="margin-bottom:8px;">
           <strong>全部人设卡</strong>
           <div class="row">
+            <button id="open-cards-dir-btn" onclick="openCardsDir()" title="在文件管理器中打开人设卡目录">打开目录</button>
             <button onclick="disableDefault()">停用默认人设</button>
             <button class="primary" onclick="promptNewCard()">+ 新建人设卡</button>
           </div>
@@ -379,6 +380,15 @@
       navigator.clipboard?.writeText(url).then(() => toast("已复制全屏地址：" + url)).catch(() => toast(url));
     }
 
+    async function openCardsDir() {
+      try {
+        const res = await api("/api/cards/open-dir", { method: "POST", body: "{}" });
+        toast("已打开人设卡目录：" + (res.path || state.cardsDir || ""));
+      } catch (e) {
+        toast("打开目录失败：" + e.message);
+      }
+    }
+
     function switchTab(name) {
       document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
       ["cards", "workspaces", "memory"].forEach((t) => {
@@ -397,6 +407,10 @@
       }
       if (manual) toast("已刷新最新状态");
       document.getElementById("active-badge").textContent = state.defaultCard ? ("默认：" + state.defaultCard) : "默认：已停用";
+      const openDirBtn = document.getElementById("open-cards-dir-btn");
+      if (openDirBtn && state.cardsDir) {
+        openDirBtn.title = "在文件管理器中打开人设卡目录：" + state.cardsDir;
+      }
       const anchorOn = state.anchor?.enabled !== false;
       const chkAnchor = document.getElementById("chk-anchor-reinforce");
       const statusAnchor = document.getElementById("anchor-reinforce-status");
