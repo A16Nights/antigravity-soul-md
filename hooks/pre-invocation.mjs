@@ -6,6 +6,7 @@ import { SoulStore, CARDS_DIR, resolveWorkspaceBinding } from "../lib/store.mjs"
 import { TurnDedupStore, buildFingerprint } from "../lib/turn-dedup.mjs";
 import { isExternalModel } from "../lib/external-model-guard.mjs";
 import { evaluateWorkspaceOverrideSession } from "./session-start.mjs";
+import { matchLorebookEntries } from "../lib/lorebook.mjs";
 
 function readStdin() {
   return new Promise((resolve) => {
@@ -19,7 +20,7 @@ function readStdin() {
   });
 }
 
-export function buildAnchor(cardName, cardContent, coreMemoryContent = "") {
+export function buildAnchor(cardName, cardContent, coreMemoryContent = "", lorebookContent = "") {
   if (cardName === "__none__") {
     return [
       "[Soul.md 底层身份锚 · 当前工作区已禁用人设]",
@@ -48,6 +49,10 @@ export function buildAnchor(cardName, cardContent, coreMemoryContent = "") {
   const coreTrimmed = String(coreMemoryContent || "").trim();
   if (coreTrimmed) {
     sections.push(`[核心记忆摘要]\n${coreTrimmed.slice(0, 400)}`);
+  }
+  const loreTrimmed = String(lorebookContent || "").trim();
+  if (loreTrimmed) {
+    sections.push(`[动态触发主题记忆]\n${loreTrimmed.slice(0, 1200)}`);
   }
   return sections.join("\n");
 }
@@ -99,7 +104,22 @@ async function main() {
               if (coreRes?.exists && coreRes.content) coreMemory = coreRes.content;
             } catch {}
           }
-          anchorText = buildAnchor(safeCard, cardContent, coreMemory);
+          let lorebookNote = "";
+          if (cfg.memory?.inject !== false && !(cfg.memory?.disabledCards || []).includes(safeCard)) {
+            try {
+              const listed = store.listMemoryTopics(safeCard);
+              const userText = String(input?.lastUserInput || input?.userMessage || "");
+              const topicsWithContent = (listed?.topics || []).map((t) => ({
+                key: t.key,
+                content: store.memoryRead({ topic: t.key, card: safeCard })?.content || ""
+              }));
+              const hits = matchLorebookEntries(topicsWithContent, userText);
+              if (hits.length > 0) {
+                lorebookNote = hits.map((h) => `[主题触发:${h.key} (${h.trigger})]\n${h.excerpt}`).join("\n\n");
+              }
+            } catch {}
+          }
+          anchorText = buildAnchor(safeCard, cardContent, coreMemory, lorebookNote);
         }
       }
 
