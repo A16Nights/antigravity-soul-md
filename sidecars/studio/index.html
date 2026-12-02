@@ -228,7 +228,20 @@
     <div class="card" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px;padding:10px 14px;">
       <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;font-size:12.5px;user-select:none;">
         <input type="checkbox" id="chk-anchor-reinforce" onchange="toggleAnchorReinforce(this.checked)" style="width:auto;margin:0;accent-color:var(--accent);" />
-        <span>开启每轮 PreInvocation 身份锚强化（仅对外接模型生效，Antigravity内部模型自动跳过）</span>
+        <span>开启 PreInvocation 身份锚强化（仅对外接模型生效，内部模型自动跳过）</span>
+      </label>
+      <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-size:12px;user-select:none;" title="开启后，运行中的老会话锁定开局人设卡与核心记忆快照，避免微调卡片中途破缓存">
+        <input type="checkbox" id="chk-anchor-pin" onchange="toggleAnchorPin(this.checked)" style="width:auto;margin:0;accent-color:var(--accent);" />
+        <span>会话快照锁定</span>
+      </label>
+      <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;user-select:none;">
+        <span>定锚步频</span>
+        <select id="sel-anchor-interval" onchange="changeAnchorInterval(this.value)" style="width:auto;padding:2px 6px;font-size:12px;">
+          <option value="1">每轮 (1)</option>
+          <option value="8">每 8 轮</option>
+          <option value="12">每 12 轮（推荐）</option>
+          <option value="24">每 24 轮（保缓存）</option>
+        </select>
       </label>
       <span id="anchor-reinforce-status" class="meta">当前：加载中...</span>
     </div>
@@ -415,6 +428,10 @@
       const chkAnchor = document.getElementById("chk-anchor-reinforce");
       const statusAnchor = document.getElementById("anchor-reinforce-status");
       if (chkAnchor) chkAnchor.checked = anchorOn;
+      const chkPin = document.getElementById("chk-anchor-pin");
+      if (chkPin) chkPin.checked = state.anchor?.sessionPinning !== false;
+      const selInt = document.getElementById("sel-anchor-interval");
+      if (selInt) selInt.value = String(state.anchor?.interval || 1);
       if (statusAnchor) statusAnchor.textContent = anchorOn ? "当前：已开启（外接模型）" : "当前：已关闭";
       const prevSelected = selectedCard;
       if (!selectedCard || !state.cards.some((c) => c.name === selectedCard)) {
@@ -645,7 +662,26 @@
         await api("/api/anchor/settings", { method: "POST", body: JSON.stringify({ enabled: Boolean(enabled) }) });
         const statusAnchor = document.getElementById("anchor-reinforce-status");
         if (statusAnchor) statusAnchor.textContent = enabled ? "当前：已开启（外接模型）" : "当前：已关闭";
-        toast(enabled ? "已开启每轮身份锚强化（仅外接模型生效）" : "已关闭每轮身份锚强化");
+        toast(enabled ? "已开启身份锚强化（仅外接模型生效）" : "已关闭身份锚强化");
+      } catch (e) {
+        toast("保存失败：" + e.message, true);
+        await refreshAll();
+      }
+    }
+    async function toggleAnchorPin(sessionPinning) {
+      try {
+        await api("/api/anchor/settings", { method: "POST", body: JSON.stringify({ sessionPinning: Boolean(sessionPinning) }) });
+        toast(sessionPinning ? "已开启会话级快照锁定（保缓存）" : "已关闭会话级快照锁定");
+      } catch (e) {
+        toast("保存失败：" + e.message, true);
+        await refreshAll();
+      }
+    }
+    async function changeAnchorInterval(val) {
+      const n = Number(val) || 1;
+      try {
+        await api("/api/anchor/settings", { method: "POST", body: JSON.stringify({ interval: n }) });
+        toast(n === 1 ? "身份锚步频：每轮" : `身份锚步频：每 ${n} 轮（阶梯保缓存）`);
       } catch (e) {
         toast("保存失败：" + e.message, true);
         await refreshAll();

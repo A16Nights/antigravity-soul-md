@@ -2,11 +2,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { SoulStore, CARDS_DIR, resolveWorkspaceBinding } from "../lib/store.mjs";
-import { TurnDedupStore, buildFingerprint } from "../lib/turn-dedup.mjs";
+import { SoulStore, resolveWorkspaceBinding } from "../lib/store.mjs";
 import { isExternalModel } from "../lib/external-model-guard.mjs";
 import { evaluateWorkspaceOverrideSession } from "./session-start.mjs";
 import { matchLorebookEntries } from "../lib/lorebook.mjs";
+import { evaluateSteppedSoulAnchor } from "../lib/session-pinning.mjs";
 
 function readStdin() {
   return new Promise((resolve) => {
@@ -57,6 +57,112 @@ export function buildAnchor(cardName, cardContent, coreMemoryContent = "", loreb
   return sections.join("\n");
 }
 
+export function handlePreInvocation(input = {}, options = {}) {
+  const store = options.store || new SoulStore();
+  const cfg = store.getConfig();
+  const dataDir = options.dataDir || store.dataDir;
+  const parts = [];
+
+  // 1) 工作区特例兜底注入（所有模型含 Antigravity 原生模型生效，每会话/每次切换绑定仅注入一次，不破坏 KV-Cache）
+  const wsOverride = evaluateWorkspaceOverrideSession(input, {
+    store,
+    ...(options.overrideStatePath ? { statePath: options.overrideStatePath } : {})
+  });
+  if (wsOverride.shouldInject && wsOverride.text) {
+    parts.push(wsOverride.text);
+  }
+
+  // 2) 外接自定义模型底层身份锚强化（会话级快照锁定 + 阶梯定锚步频 + 动态 lorebook 按需触发）
+  const externalModel =
+    typeof options.isExternalModel === "function"
+      ? options.isExternalModel(input)
+      : isExternalModel(input);
+  if (cfg.anchor?.enabled !== false && externalModel) {
+    const binding = resolveWorkspaceBinding(input, cfg);
+    const activeCard = binding.matched ? binding.card : cfg.defaultCard;
+    let liveSnapshot = null;
+
+    if (activeCard === "__none__") {
+      liveSnapshot = { cardName: "__none__", cardContent: "", coreMemory: "" };
+    } else if (activeCard) {
+      const safeCard = String(activeCard).trim().replace(/[<>:"/\\|?*\x00-\x1f]/g, "");
+      if (safeCard && safeCard !== "." && safeCard !== ".." && !safeCard.includes("..")) {
+        const cardPath = store.cardPath(safeCard);
+        const cardContent = fs.existsSync(cardPath) ? fs.readFileSync(cardPath, "utf8") : "";
+        let coreMemory = "";
+        if (cfg.memory?.inject !== false && !(cfg.memory?.disabledCards || []).includes(safeCard)) {
+          try {
+            const coreRes = store.memoryRead({ topic: "core", card: safeCard });
+            if (coreRes?.exists && coreRes.content) coreMemory = coreRes.content;
+          } catch {}
+        }
+        liveSnapshot = { cardName: safeCard, cardContent, coreMemory };
+      }
+    }
+
+    const conversationId = String(input.conversationId || input.conversation_id || "").trim();
+    const userTurnKey = input.initialNumSteps ?? input.initial_num_steps ?? null;
+    const invocationNum = input.invocationNum ?? input.invocation_num ?? null;
+    const decision = evaluateSteppedSoulAnchor(
+      {
+        conversationId,
+        userTurnKey,
+        invocationNum,
+        interval: cfg.anchor?.interval ?? 1,
+        sessionPinningEnabled: cfg.anchor?.sessionPinning !== false,
+        liveSnapshot,
+        nowMs: options.nowMs
+      },
+      { dataDir }
+    );
+
+    const eff = decision.effectiveSnapshot;
+    if (eff) {
+      let lorebookNote = "";
+      if (
+        eff.cardName !== "__none__" &&
+        cfg.memory?.inject !== false &&
+        !(cfg.memory?.disabledCards || []).includes(eff.cardName)
+      ) {
+        try {
+          const listed = store.listMemoryTopics(eff.cardName);
+          const userText = String(input?.lastUserInput || input?.userMessage || "");
+          if (userText && listed?.topics?.length) {
+            const topicsWithContent = listed.topics.map((t) => ({
+              key: t.key,
+              content: store.memoryRead({ topic: t.key, card: eff.cardName })?.content || ""
+            }));
+            const hits = matchLorebookEntries(topicsWithContent, userText);
+            if (hits.length > 0) {
+              lorebookNote = hits.map((h) => `[主题触发:${h.key} (${h.trigger})]\n${h.excerpt}`).join("\n\n");
+            }
+          }
+        } catch {}
+      }
+
+      if (!decision.skipFullAnchor) {
+        const anchorText = buildAnchor(eff.cardName, eff.cardContent, eff.coreMemory, lorebookNote);
+        if (anchorText) parts.push(anchorText);
+      } else if (!decision.isSameTurn && lorebookNote) {
+        // 阶梯定锚间隔期内：不重复塞整段 card + core，仅轻量透出本轮命中的动态主题记忆
+        parts.push(`[Soul.md 动态触发主题记忆 · ${eff.cardName}]\n${lorebookNote.slice(0, 1200)}`);
+      }
+    }
+  }
+
+  if (parts.length === 0) return {};
+
+  return {
+    injectSteps: [
+      {
+        systemMessage: {
+          systemMessage: parts.join("\n\n")
+        }
+      }
+    ]
+  };
+}
+
 async function main() {
   const raw = await readStdin();
   let input = {};
@@ -70,90 +176,7 @@ async function main() {
   if (!input || typeof input !== "object") {
     input = {};
   }
-
-  const store = new SoulStore();
-  const cfg = store.getConfig();
-  const parts = [];
-
-  // 1) 工作区特例兜底注入（所有模型含 Antigravity 原生模型生效，每会话/每次切换绑定仅注入一次，不破坏 KV-Cache）
-  const wsOverride = evaluateWorkspaceOverrideSession(input, { store });
-  if (wsOverride.shouldInject && wsOverride.text) {
-    parts.push(wsOverride.text);
-  }
-
-  // 2) 外接自定义模型每轮底层身份锚强化（Antigravity 原生模型自动跳过）
-  if (cfg.anchor?.enabled !== false && isExternalModel(input)) {
-    const binding = resolveWorkspaceBinding(input, cfg);
-    const activeCard = binding.matched ? binding.card : cfg.defaultCard;
-
-    if (activeCard) {
-      let anchorText = "";
-      let safeKey = activeCard;
-      if (activeCard === "__none__") {
-        anchorText = buildAnchor("__none__", "");
-      } else {
-        const safeCard = String(activeCard).trim().replace(/[<>:"/\\|?*\x00-\x1f]/g, "");
-        if (safeCard && safeCard !== "." && safeCard !== ".." && !safeCard.includes("..")) {
-          safeKey = safeCard;
-          const cardPath = store.cardPath(safeCard);
-          const cardContent = fs.existsSync(cardPath) ? fs.readFileSync(cardPath, "utf8") : "";
-          let coreMemory = "";
-          if (cfg.memory?.inject !== false && !(cfg.memory?.disabledCards || []).includes(safeCard)) {
-            try {
-              const coreRes = store.memoryRead({ topic: "core", card: safeCard });
-              if (coreRes?.exists && coreRes.content) coreMemory = coreRes.content;
-            } catch {}
-          }
-          let lorebookNote = "";
-          if (cfg.memory?.inject !== false && !(cfg.memory?.disabledCards || []).includes(safeCard)) {
-            try {
-              const listed = store.listMemoryTopics(safeCard);
-              const userText = String(input?.lastUserInput || input?.userMessage || "");
-              const topicsWithContent = (listed?.topics || []).map((t) => ({
-                key: t.key,
-                content: store.memoryRead({ topic: t.key, card: safeCard })?.content || ""
-              }));
-              const hits = matchLorebookEntries(topicsWithContent, userText);
-              if (hits.length > 0) {
-                lorebookNote = hits.map((h) => `[主题触发:${h.key} (${h.trigger})]\n${h.excerpt}`).join("\n\n");
-              }
-            } catch {}
-          }
-          anchorText = buildAnchor(safeCard, cardContent, coreMemory, lorebookNote);
-        }
-      }
-
-      if (anchorText) {
-        const fingerprint = buildFingerprint(safeKey, anchorText);
-        let skip = false;
-        try {
-          const dedup = new TurnDedupStore();
-          const decision = dedup.evaluate(input, fingerprint);
-          skip = Boolean(decision.skip);
-        } catch {
-          skip = false;
-        }
-        if (!skip) {
-          parts.push(anchorText);
-        }
-      }
-    }
-  }
-
-  if (parts.length === 0) {
-    process.stdout.write("{}\n");
-    return;
-  }
-
-  const output = {
-    injectSteps: [
-      {
-        systemMessage: {
-          systemMessage: parts.join("\n\n")
-        }
-      }
-    ]
-  };
+  const output = handlePreInvocation(input);
   process.stdout.write(JSON.stringify(output) + "\n");
 }
 

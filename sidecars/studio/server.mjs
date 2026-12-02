@@ -32,13 +32,29 @@ function sendJson(res, status, data) {
   res.end(JSON.stringify(data));
 }
 
+const WRITE_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
 function isAllowedLocalOrigin(req) {
   const origin = String(req.headers?.origin || "").trim();
-  if (!origin || origin === "null") return true;
+  const isWrite = WRITE_METHODS.has(String(req.method || "GET").toUpperCase());
+  const contentType = String(req.headers?.["content-type"] || "").trim().toLowerCase();
+  const xrw = String(req.headers?.["x-requested-with"] || "").trim();
+  if (!origin) {
+    return true;
+  }
+  // 严禁对写操作放行 Origin: null（防范恶意网页 <iframe sandbox> CSRF）
+  if (origin === "null") {
+    return !isWrite;
+  }
   try {
     const u = new URL(origin);
     const h = u.hostname.toLowerCase();
-    return h === "127.0.0.1" || h === "localhost" || h === "::1" || h === "[::1]";
+    const isLocal = h === "127.0.0.1" || h === "localhost" || h === "::1" || h === "[::1]";
+    if (!isLocal) return false;
+    if (isWrite && !TOKEN) {
+      return contentType.includes("application/json") || Boolean(xrw);
+    }
+    return true;
   } catch {
     return false;
   }

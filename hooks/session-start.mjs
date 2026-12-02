@@ -46,25 +46,23 @@ export function loadWsOverrideState(statePath = OVERRIDE_STATE_PATH) {
 export function markWsOverrideInjected(conversationId, fingerprint, statePath = OVERRIDE_STATE_PATH) {
   const cid = String(conversationId || "").trim();
   if (!cid) return;
+  let tmp = "";
   try {
     const state = loadWsOverrideState(statePath);
     state[cid] = { fp: String(fingerprint || ""), at: Date.now() };
+    let payload = state;
     const entries = Object.entries(state);
     if (entries.length > MAX_TRACKED_CONVERSATIONS) {
       entries.sort((a, b) => (Number(b[1]?.at) || 0) - (Number(a[1]?.at) || 0));
-      const trimmed = {};
-      for (const [k, v] of entries.slice(0, MAX_TRACKED_CONVERSATIONS)) trimmed[k] = v;
-      fs.mkdirSync(path.dirname(statePath), { recursive: true });
-      const tmp = `${statePath}.${process.pid}.${Date.now()}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify(trimmed, null, 2) + "\n", "utf8");
-      fs.renameSync(tmp, statePath);
-      return;
+      payload = {};
+      for (const [k, v] of entries.slice(0, MAX_TRACKED_CONVERSATIONS)) payload[k] = v;
     }
     fs.mkdirSync(path.dirname(statePath), { recursive: true });
-    const tmp = `${statePath}.${process.pid}.${Date.now()}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(state, null, 2) + "\n", "utf8");
+    tmp = `${statePath}.${process.pid}.${Date.now()}.${crypto.randomBytes(2).toString("hex")}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(payload, null, 2) + "\n", "utf8");
     fs.renameSync(tmp, statePath);
   } catch {
+    try { if (tmp && fs.existsSync(tmp)) fs.unlinkSync(tmp); } catch {}
     // fail-open
   }
 }
