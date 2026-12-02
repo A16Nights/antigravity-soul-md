@@ -117,14 +117,19 @@ export function handlePreInvocation(input = {}, options = {}) {
     }
 
     const conversationId = String(input.conversationId || input.conversation_id || "").trim();
-    // 若本轮已注入完整工作区特例覆写，同步重钉会话快照并跳过本轮重复拼接旧卡锚点，防止双身份冲突
+    const userTurnKey = input.initialNumSteps ?? input.initial_num_steps ?? null;
+    const invocationNum = input.invocationNum ?? input.invocation_num ?? null;
+    // 若本轮已注入完整工作区特例覆写，同步重钉会话快照并记录本轮已定锚，防止同轮第 2 步工具调用二次触发 initial_anchor
     if (wsOverride.shouldInject) {
       if (conversationId && liveSnapshot && cfg.anchor?.sessionPinning !== false) {
-        pinSoulSession(conversationId, liveSnapshot, { dataDir, overwrite: true, nowMs: options.nowMs });
+        pinSoulSession(conversationId, liveSnapshot, {
+          dataDir,
+          overwrite: true,
+          nowMs: options.nowMs,
+          initialTurn: { turnCount: 1, userTurnKey, invocationNum }
+        });
       }
     } else {
-      const userTurnKey = input.initialNumSteps ?? input.initial_num_steps ?? null;
-      const invocationNum = input.invocationNum ?? input.invocation_num ?? null;
       const decision = evaluateSteppedSoulAnchor(
         {
           conversationId,

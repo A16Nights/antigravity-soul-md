@@ -10,7 +10,7 @@ import http from "node:http";
 import crypto from "node:crypto";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { SoulStore, CARDS_DIR } from "../../lib/store.mjs";
+import { SoulStore } from "../../lib/store.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const HTML_PATH = path.join(__dirname, "index.html");

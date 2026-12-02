@@ -366,11 +366,11 @@
     function toast(msg, isError = false) {
       const el = document.getElementById("toast");
       el.textContent = msg;
-      el.style.borderColor = isError ? "rgba(248, 113, 113, 0.7)" : "";
-      el.style.color = isError ? "#fecaca" : "";
+      el.style.borderColor = isError ? "var(--danger, #f87171)" : "";
+      el.style.color = isError ? "var(--danger, #f87171)" : "";
       el.classList.add("show");
       clearTimeout(window._t);
-      window._t = setTimeout(() => el.classList.remove("show"), isError ? 3400 : 2400);
+      window._t = setTimeout(() => el.classList.remove("show"), isError || String(msg).includes("SoulLint") ? 3400 : 2400);
     }
 
     function applyTheme(t) {
@@ -435,9 +435,11 @@
       const selInt = document.getElementById("sel-anchor-interval");
       if (selInt) {
         const iv = String(state.anchor?.interval || 1);
+        selInt.querySelectorAll('option[data-custom="1"]').forEach((o) => o.remove());
         if (!Array.from(selInt.options).some((o) => o.value === iv)) {
           const opt = document.createElement("option");
           opt.value = iv;
+          opt.dataset.custom = "1";
           opt.textContent = `每 ${iv} 轮（自定义）`;
           selInt.appendChild(opt);
         }

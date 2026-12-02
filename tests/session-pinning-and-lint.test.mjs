@@ -225,6 +225,31 @@ test("soul-md P0/P1 boundaries: explicit card switch overrides pin, skipped step
     assert.equal(m2.includes("我是卡乙锚点"), true, "explicit soul_switch must override old pin");
     assert.equal(m2.includes("我是卡甲锚点"), false, "old pinned card must not coexist with new card");
 
+    // 1.5) 停用默认人设（defaultCard=null）后，老会话必须返回 {} 而不再从 pin 复活旧卡
+    store.setDefaultCard("__none__");
+    const rDisabled = handlePreInvocation(
+      { conversationId: "conv-switch", initialNumSteps: 3, invocationNum: 1 },
+      { store, dataDir: tmp, overrideStatePath, isExternalModel: () => true }
+    );
+    assert.deepEqual(rDisabled, {}, "disabling default card must clear pin instead of reviving old persona");
+
+    // 1.6) 工作区绑定专属人设后：Turn 1 step 1 注入工作区覆写，同轮 Turn 1 step 2 必须返回 {} 不二次触发 initial_anchor
+    store.setDefaultCard("卡甲");
+    const wsDir = path.join(tmp, "ws-special");
+    fs.mkdirSync(wsDir, { recursive: true });
+    store.setWorkspaceCard(wsDir, "卡乙");
+    const wsStep1 = handlePreInvocation(
+      { conversationId: "conv-ws-once", cwd: wsDir, initialNumSteps: 1, invocationNum: 1 },
+      { store, dataDir: tmp, overrideStatePath, isExternalModel: () => true }
+    );
+    const wsMsg1 = wsStep1?.injectSteps?.[0]?.systemMessage?.systemMessage || "";
+    assert.equal(wsMsg1.includes("卡乙"), true, "workspace override step 1 should inject bound card");
+    const wsStep2 = handlePreInvocation(
+      { conversationId: "conv-ws-once", cwd: wsDir, initialNumSteps: 1, invocationNum: 2 },
+      { store, dataDir: tmp, overrideStatePath, isExternalModel: () => true }
+    );
+    assert.deepEqual(wsStep2, {}, "same-turn step 2 after workspace override must return {} without duplicate anchor");
+
     // 2) step 1 注入 -> step 2 跳过 -> step 2 重试 必须仍跳过（防 lastAnchoredInvocationNum 缺失误触发）
     const snap = { cardName: "卡乙", cardContent: "内容", coreMemory: "" };
     const s1 = evaluateSteppedSoulAnchor(
