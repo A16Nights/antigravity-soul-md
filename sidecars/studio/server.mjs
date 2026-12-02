@@ -40,6 +40,9 @@ function isAllowedLocalOrigin(req) {
   const contentType = String(req.headers?.["content-type"] || "").trim().toLowerCase();
   const xrw = String(req.headers?.["x-requested-with"] || "").trim();
   if (!origin) {
+    if (isWrite && !TOKEN) {
+      return contentType.includes("application/json") || Boolean(xrw);
+    }
     return true;
   }
   // 严禁对写操作放行 Origin: null（防范恶意网页 <iframe sandbox> CSRF）
@@ -78,7 +81,8 @@ function readBody(req, maxBytes = 2 * 1024 * 1024) {
       total += buf.length;
       if (total > maxBytes) {
         settled = true;
-        req.destroy();
+        chunks.length = 0;
+        req.resume();
         const err = new Error("Body too large");
         err.statusCode = 413;
         reject(err);
@@ -196,11 +200,11 @@ const server = http.createServer(async (req, res) => {
         const webUrl = TOKEN
           ? `http://127.0.0.1:${actualPort}/?token=${encodeURIComponent(TOKEN)}`
           : `http://127.0.0.1:${actualPort}/`;
-        sendJson(res, 200, { ...store.listCards(), cardsDir: CARDS_DIR, webUrl });
+        sendJson(res, 200, { ...store.listCards(), cardsDir: store.cardsDir, webUrl });
         return;
       }
       if (req.method === "POST" && pathname === "/api/cards/open-dir") {
-        const opened = openDirectoryInExplorer(CARDS_DIR);
+        const opened = openDirectoryInExplorer(store.cardsDir);
         sendJson(res, 200, { ok: true, path: opened });
         return;
       }
@@ -276,7 +280,9 @@ const server = http.createServer(async (req, res) => {
       }
       sendJson(res, 404, { error: "API route not found" });
     } catch (err) {
-      sendJson(res, 400, { error: err.message || String(err) });
+      const code = Number.isInteger(err?.statusCode) ? err.statusCode : 400;
+      if (code === 413) res.setHeader("Connection", "close");
+      sendJson(res, code, { error: err.message || String(err) });
     }
     return;
   }

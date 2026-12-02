@@ -2,21 +2,30 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { SoulStore, resolveWorkspaceBinding } from "../lib/store.mjs";
+import { SoulStore, resolveWorkspaceBinding, sanitizeName } from "../lib/store.mjs";
 import { isExternalModel } from "../lib/external-model-guard.mjs";
 import { evaluateWorkspaceOverrideSession } from "./session-start.mjs";
 import { matchLorebookEntries } from "../lib/lorebook.mjs";
-import { evaluateSteppedSoulAnchor } from "../lib/session-pinning.mjs";
+import { evaluateSteppedSoulAnchor, pinSoulSession } from "../lib/session-pinning.mjs";
 
-function readStdin() {
+function readStdin(timeoutMs = 500) {
   return new Promise((resolve) => {
+    if (process.stdin.isTTY) return resolve("");
     let data = "";
+    let settled = false;
+    const done = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(data.trim());
+    };
+    const timer = setTimeout(done, timeoutMs);
     process.stdin.setEncoding("utf8");
     process.stdin.on("data", (chunk) => {
       data += chunk;
     });
-    process.stdin.on("end", () => resolve(data.trim()));
-    process.stdin.on("error", () => resolve(""));
+    process.stdin.on("end", done);
+    process.stdin.on("error", done);
   });
 }
 
@@ -85,67 +94,81 @@ export function handlePreInvocation(input = {}, options = {}) {
     if (activeCard === "__none__") {
       liveSnapshot = { cardName: "__none__", cardContent: "", coreMemory: "" };
     } else if (activeCard) {
-      const safeCard = String(activeCard).trim().replace(/[<>:"/\\|?*\x00-\x1f]/g, "");
-      if (safeCard && safeCard !== "." && safeCard !== ".." && !safeCard.includes("..")) {
+      let safeCard = "";
+      try {
+        safeCard = sanitizeName(activeCard);
+      } catch {
+        safeCard = "";
+      }
+      if (safeCard) {
         const cardPath = store.cardPath(safeCard);
-        const cardContent = fs.existsSync(cardPath) ? fs.readFileSync(cardPath, "utf8") : "";
-        let coreMemory = "";
-        if (cfg.memory?.inject !== false && !(cfg.memory?.disabledCards || []).includes(safeCard)) {
-          try {
-            const coreRes = store.memoryRead({ topic: "core", card: safeCard });
-            if (coreRes?.exists && coreRes.content) coreMemory = coreRes.content;
-          } catch {}
+        if (fs.existsSync(cardPath)) {
+          const cardContent = fs.readFileSync(cardPath, "utf8");
+          let coreMemory = "";
+          if (cfg.memory?.inject !== false && !(cfg.memory?.disabledCards || []).includes(safeCard)) {
+            try {
+              const coreRes = store.memoryRead({ topic: "core", card: safeCard });
+              if (coreRes?.exists && coreRes.content) coreMemory = coreRes.content;
+            } catch {}
+          }
+          liveSnapshot = { cardName: safeCard, cardContent, coreMemory };
         }
-        liveSnapshot = { cardName: safeCard, cardContent, coreMemory };
       }
     }
 
     const conversationId = String(input.conversationId || input.conversation_id || "").trim();
-    const userTurnKey = input.initialNumSteps ?? input.initial_num_steps ?? null;
-    const invocationNum = input.invocationNum ?? input.invocation_num ?? null;
-    const decision = evaluateSteppedSoulAnchor(
-      {
-        conversationId,
-        userTurnKey,
-        invocationNum,
-        interval: cfg.anchor?.interval ?? 1,
-        sessionPinningEnabled: cfg.anchor?.sessionPinning !== false,
-        liveSnapshot,
-        nowMs: options.nowMs
-      },
-      { dataDir }
-    );
-
-    const eff = decision.effectiveSnapshot;
-    if (eff) {
-      let lorebookNote = "";
-      if (
-        eff.cardName !== "__none__" &&
-        cfg.memory?.inject !== false &&
-        !(cfg.memory?.disabledCards || []).includes(eff.cardName)
-      ) {
-        try {
-          const listed = store.listMemoryTopics(eff.cardName);
-          const userText = String(input?.lastUserInput || input?.userMessage || "");
-          if (userText && listed?.topics?.length) {
-            const topicsWithContent = listed.topics.map((t) => ({
-              key: t.key,
-              content: store.memoryRead({ topic: t.key, card: eff.cardName })?.content || ""
-            }));
-            const hits = matchLorebookEntries(topicsWithContent, userText);
-            if (hits.length > 0) {
-              lorebookNote = hits.map((h) => `[主题触发:${h.key} (${h.trigger})]\n${h.excerpt}`).join("\n\n");
-            }
-          }
-        } catch {}
+    // 若本轮已注入完整工作区特例覆写，同步重钉会话快照并跳过本轮重复拼接旧卡锚点，防止双身份冲突
+    if (wsOverride.shouldInject) {
+      if (conversationId && liveSnapshot && cfg.anchor?.sessionPinning !== false) {
+        pinSoulSession(conversationId, liveSnapshot, { dataDir, overwrite: true, nowMs: options.nowMs });
       }
+    } else {
+      const userTurnKey = input.initialNumSteps ?? input.initial_num_steps ?? null;
+      const invocationNum = input.invocationNum ?? input.invocation_num ?? null;
+      const decision = evaluateSteppedSoulAnchor(
+        {
+          conversationId,
+          userTurnKey,
+          invocationNum,
+          interval: cfg.anchor?.interval ?? 1,
+          sessionPinningEnabled: cfg.anchor?.sessionPinning !== false,
+          liveSnapshot,
+          nowMs: options.nowMs
+        },
+        { dataDir }
+      );
 
-      if (!decision.skipFullAnchor) {
-        const anchorText = buildAnchor(eff.cardName, eff.cardContent, eff.coreMemory, lorebookNote);
-        if (anchorText) parts.push(anchorText);
-      } else if (!decision.isSameTurn && lorebookNote) {
-        // 阶梯定锚间隔期内：不重复塞整段 card + core，仅轻量透出本轮命中的动态主题记忆
-        parts.push(`[Soul.md 动态触发主题记忆 · ${eff.cardName}]\n${lorebookNote.slice(0, 1200)}`);
+      const eff = decision.effectiveSnapshot;
+      if (eff) {
+        let lorebookNote = "";
+        if (
+          eff.cardName !== "__none__" &&
+          cfg.memory?.inject !== false &&
+          !(cfg.memory?.disabledCards || []).includes(eff.cardName)
+        ) {
+          try {
+            const listed = store.listMemoryTopics(eff.cardName);
+            const userText = String(input?.lastUserInput || input?.userMessage || "");
+            if (userText && listed?.topics?.length) {
+              const topicsWithContent = listed.topics.map((t) => ({
+                key: t.key,
+                content: store.memoryRead({ topic: t.key, card: eff.cardName })?.content || ""
+              }));
+              const hits = matchLorebookEntries(topicsWithContent, userText);
+              if (hits.length > 0) {
+                lorebookNote = hits.map((h) => `[主题触发:${h.key} (${h.trigger})]\n${h.excerpt}`).join("\n\n");
+              }
+            }
+          } catch {}
+        }
+
+        if (!decision.skipFullAnchor) {
+          const anchorText = buildAnchor(eff.cardName, eff.cardContent, eff.coreMemory, lorebookNote);
+          if (anchorText) parts.push(anchorText);
+        } else if (!decision.isSameTurn && lorebookNote) {
+          // 阶梯定锚间隔期内：不重复塞整段 card + core，仅轻量透出本轮命中的动态主题记忆
+          parts.push(`[Soul.md 动态触发主题记忆 · ${eff.cardName}]\n${lorebookNote.slice(0, 1200)}`);
+        }
       }
     }
   }

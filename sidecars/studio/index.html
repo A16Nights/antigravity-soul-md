@@ -363,12 +363,14 @@
       });
     }
 
-    function toast(msg) {
+    function toast(msg, isError = false) {
       const el = document.getElementById("toast");
       el.textContent = msg;
+      el.style.borderColor = isError ? "rgba(248, 113, 113, 0.7)" : "";
+      el.style.color = isError ? "#fecaca" : "";
       el.classList.add("show");
       clearTimeout(window._t);
-      window._t = setTimeout(() => el.classList.remove("show"), 2200);
+      window._t = setTimeout(() => el.classList.remove("show"), isError ? 3400 : 2400);
     }
 
     function applyTheme(t) {
@@ -431,7 +433,16 @@
       const chkPin = document.getElementById("chk-anchor-pin");
       if (chkPin) chkPin.checked = state.anchor?.sessionPinning !== false;
       const selInt = document.getElementById("sel-anchor-interval");
-      if (selInt) selInt.value = String(state.anchor?.interval || 1);
+      if (selInt) {
+        const iv = String(state.anchor?.interval || 1);
+        if (!Array.from(selInt.options).some((o) => o.value === iv)) {
+          const opt = document.createElement("option");
+          opt.value = iv;
+          opt.textContent = `每 ${iv} 轮（自定义）`;
+          selInt.appendChild(opt);
+        }
+        selInt.value = iv;
+      }
       if (statusAnchor) statusAnchor.textContent = anchorOn ? "当前：已开启（外接模型）" : "当前：已关闭";
       const prevSelected = selectedCard;
       if (!selectedCard || !state.cards.some((c) => c.name === selectedCard)) {
@@ -466,14 +477,22 @@
             <div class="meta">${escapeHtml(c.title)} · ${c.chars} 字</div>
           </div>
           <div class="row">
-            <label class="switch" onclick="event.stopPropagation()">
-              <input type="checkbox" ${c.memoryEnabled ? "checked" : ""} onchange="toggleMem('${escapeJs(c.name)}', this.checked)" />
+            <label class="switch" data-stop="1">
+              <input type="checkbox" data-act="toggle-mem" ${c.memoryEnabled ? "checked" : ""} />
               记忆
             </label>
-            ${c.isDefault ? "" : `<button class="primary" onclick="setDefault('${escapeJs(c.name)}')">设为默认</button>`}
-            <button class="danger" onclick="deleteCard('${escapeJs(c.name)}')">删除</button>
+            ${c.isDefault ? "" : `<button class="primary" data-act="set-default">设为默认</button>`}
+            <button class="danger" data-act="delete-card">删除</button>
           </div>
         `;
+        const stopLabel = div.querySelector('label[data-stop="1"]');
+        if (stopLabel) stopLabel.addEventListener("click", (e) => e.stopPropagation());
+        const memInput = div.querySelector('input[data-act="toggle-mem"]');
+        if (memInput) memInput.addEventListener("change", (e) => toggleMem(c.name, e.target.checked));
+        const defBtn = div.querySelector('button[data-act="set-default"]');
+        if (defBtn) defBtn.addEventListener("click", (e) => { e.stopPropagation(); setDefault(c.name); });
+        const delBtn = div.querySelector('button[data-act="delete-card"]');
+        if (delBtn) delBtn.addEventListener("click", (e) => { e.stopPropagation(); deleteCard(c.name); });
         box.appendChild(div);
       }
     }
@@ -500,15 +519,21 @@
     }
 
     async function saveCurrentCard() {
-      if (!selectedCard) return toast("请先选择或新建人设卡");
+      if (!selectedCard) return toast("请先选择或新建人设卡", true);
       try {
         const content = document.getElementById("card-editor").value;
-        await api("/api/card", { method: "POST", body: JSON.stringify({ name: selectedCard, content }) });
+        const res = await api("/api/card", { method: "POST", body: JSON.stringify({ name: selectedCard, content }) });
         cardEditorDirty = false;
-        toast("已保存并同步规则：" + selectedCard);
+        const lintIssues = Array.isArray(res?.lint?.issues) ? res.lint.issues : [];
+        const warns = lintIssues.filter((i) => i.level === "warn" || i.level === "error");
+        if (warns.length > 0) {
+          toast(`已保存（SoulLint 提示 ${warns.length} 项：${warns[0].message}）`);
+        } else {
+          toast("已保存并同步规则：" + selectedCard);
+        }
         await refreshAll();
       } catch (e) {
-        toast("保存失败：" + e.message);
+        toast("保存失败：" + e.message, true);
       }
     }
 

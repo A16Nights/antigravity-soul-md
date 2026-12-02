@@ -11,8 +11,14 @@ import {
   evaluateSteppedSoulAnchor
 } from "../lib/session-pinning.mjs";
 import { lintSoulCard } from "../lib/soul-lint.mjs";
+import { parseTopicFrontmatter } from "../lib/lorebook.mjs";
 import { handlePreInvocation } from "../hooks/pre-invocation.mjs";
 import { SoulStore } from "../lib/store.mjs";
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(__dirname, "..");
 
 function makeTmpDir(prefix = "soul-pin-") {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -179,4 +185,130 @@ test("soul-md soul-lint: flags adversarial phrasing, conflicting style constrain
   assert.equal(codes.has("ADVERSARIAL_PHRASING"), true);
   assert.equal(codes.has("CONFLICTING_CONSTRAINTS"), true);
   assert.equal(codes.has("DUPLICATE_LINES"), true);
+
+  // 条件分场景规则不误报 CONFLICTING_CONSTRAINTS
+  const scopedCard = "<!-- soul-md-anchor-start -->\n严肃排障时不要卖萌，日常闲聊时必须带尾音。\n<!-- soul-md-anchor-end -->";
+  const scopedReport = lintSoulCard("scoped", scopedCard);
+  assert.equal(scopedReport.issues.some((i) => i.code === "CONFLICTING_CONSTRAINTS"), false);
+
+  // lorebook 支持中文逗号与多行 YAML 列表
+  const cnParsed = parseTopicFrontmatter("---\ntriggers: [部署，发布]\n---\n正文 A");
+  assert.deepEqual(cnParsed.triggers, ["部署", "发布"]);
+  const multiParsed = parseTopicFrontmatter("---\ntriggers:\n  - 架构\n  - 评审\n---\n正文 B");
+  assert.deepEqual(multiParsed.triggers, ["架构", "评审"]);
+});
+
+test("soul-md P0/P1 boundaries: explicit card switch overrides pin, skipped step retry stays skipped, and Studio enforces 413/CSRF/custom cardsDir", async () => {
+  const tmp = makeTmpDir("soul-p0-");
+  try {
+    const store = new SoulStore({ dataDir: tmp });
+    store.saveCard("卡甲", "# 卡甲\n<!-- soul-md-anchor-start -->\n我是卡甲锚点。\n<!-- soul-md-anchor-end -->");
+    store.saveCard("卡乙", "# 卡乙\n<!-- soul-md-anchor-start -->\n我是卡乙锚点。\n<!-- soul-md-anchor-end -->");
+    store.setDefaultCard("卡甲");
+    store.updateAnchorSettings({ enabled: true, sessionPinning: true, interval: 12 });
+    const overrideStatePath = path.join(tmp, "ws-override-state.json");
+
+    // 1) 会话锁定卡甲后，显式切到卡乙 -> 立即生效卡乙，绝不同时注入卡甲和卡乙
+    const r1 = handlePreInvocation(
+      { conversationId: "conv-switch", initialNumSteps: 1, invocationNum: 1 },
+      { store, dataDir: tmp, overrideStatePath, isExternalModel: () => true }
+    );
+    const m1 = r1?.injectSteps?.[0]?.systemMessage?.systemMessage || "";
+    assert.equal(m1.includes("我是卡甲锚点"), true);
+
+    store.setDefaultCard("卡乙");
+    const r2 = handlePreInvocation(
+      { conversationId: "conv-switch", initialNumSteps: 2, invocationNum: 1 },
+      { store, dataDir: tmp, overrideStatePath, isExternalModel: () => true }
+    );
+    const m2 = r2?.injectSteps?.[0]?.systemMessage?.systemMessage || "";
+    assert.equal(m2.includes("我是卡乙锚点"), true, "explicit soul_switch must override old pin");
+    assert.equal(m2.includes("我是卡甲锚点"), false, "old pinned card must not coexist with new card");
+
+    // 2) step 1 注入 -> step 2 跳过 -> step 2 重试 必须仍跳过（防 lastAnchoredInvocationNum 缺失误触发）
+    const snap = { cardName: "卡乙", cardContent: "内容", coreMemory: "" };
+    const s1 = evaluateSteppedSoulAnchor(
+      { conversationId: "conv-retry-step", userTurnKey: 1, invocationNum: 1, interval: 1, liveSnapshot: snap },
+      { dataDir: tmp }
+    );
+    assert.equal(s1.skipFullAnchor, false);
+    const s2 = evaluateSteppedSoulAnchor(
+      { conversationId: "conv-retry-step", userTurnKey: 1, invocationNum: 2, interval: 1, liveSnapshot: snap },
+      { dataDir: tmp }
+    );
+    assert.equal(s2.skipFullAnchor, true);
+    const s2Retry = evaluateSteppedSoulAnchor(
+      { conversationId: "conv-retry-step", userTurnKey: 1, invocationNum: 2, interval: 1, liveSnapshot: snap },
+      { dataDir: tmp }
+    );
+    assert.equal(s2Retry.skipFullAnchor, true, "retrying a skipped step must stay skipped");
+
+    // 3) Studio Server 端到端测试：自定义 SOUL_MD_DATA_DIR、413 超限、Origin: null 与缺失 Origin 无 JSON 头返回 401
+    const child = spawn(process.execPath, [path.join(REPO_ROOT, "sidecars", "studio", "server.mjs")], {
+      env: {
+        ...process.env,
+        SOUL_MD_DATA_DIR: tmp,
+        PORT: "0",
+        ANTIGRAVITY_SIDECAR_UI_TOKEN: "",
+        ANTIGRAVITY_SIDECAR_AUTH_TOKEN: "",
+        ANTIGRAVITY_SIDECAR_WEB_TOKEN: ""
+      },
+      stdio: ["ignore", "pipe", "pipe"]
+    });
+
+    try {
+      const port = await new Promise((resolve, reject) => {
+        let out = "";
+        const timer = setTimeout(() => reject(new Error("studio server startup timeout")), 5000);
+        child.stdout.on("data", (d) => {
+          out += d.toString("utf8");
+          const m = out.match(/http:\/\/127\.0\.0\.1:(\d+)/);
+          if (m) {
+            clearTimeout(timer);
+            resolve(Number(m[1]));
+          }
+        });
+        child.on("exit", (code) => {
+          clearTimeout(timer);
+          reject(new Error(`studio exited early with ${code}`));
+        });
+      });
+
+      const base = `http://127.0.0.1:${port}`;
+      const stateRes = await fetch(`${base}/api/state`);
+      assert.equal(stateRes.status, 200);
+      const stateJson = await stateRes.json();
+      assert.equal(path.resolve(stateJson.cardsDir), path.resolve(path.join(tmp, "cards")));
+
+      // Origin: null 写请求必须返回 401
+      const nullOriginRes = await fetch(`${base}/api/anchor/settings`, {
+        method: "POST",
+        headers: { Origin: "null", "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled: false })
+      });
+      assert.equal(nullOriginRes.status, 401);
+
+      // 无 Origin 且无 application/json / X-Requested-With 写请求返回 401
+      const noOriginFormRes = await fetch(`${base}/api/anchor/settings`, {
+        method: "POST",
+        headers: { "Content-Type": "text/plain" },
+        body: "{}"
+      });
+      assert.equal(noOriginFormRes.status, 401);
+
+      // 超 2MB 请求体返回 413 而非 400
+      const hugeRes = await fetch(`${base}/api/card`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "huge", content: "A".repeat(2 * 1024 * 1024 + 512) })
+      });
+      assert.equal(hugeRes.status, 413);
+    } finally {
+      child.kill();
+    }
+  } finally {
+    try {
+      fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    } catch {}
+  }
 });

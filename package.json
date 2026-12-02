@@ -14,7 +14,7 @@
     "node": ">=22.0.0"
   },
   "scripts": {
-    "test": "node --test tests/soul-md.test.mjs",
+    "test": "node --test tests",
     "start": "node mcp-server.mjs"
   },
   "keywords": [

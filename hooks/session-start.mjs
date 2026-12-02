@@ -110,10 +110,15 @@ async function main() {
   process.stdout.write(JSON.stringify(output) + "\n");
 }
 
-import { pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 const isDirect = (() => {
   try {
-    return Boolean(process.argv[1]) && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href;
+    if (!process.argv[1]) return false;
+    const selfPath = path.resolve(fileURLToPath(import.meta.url));
+    const argPath = path.resolve(process.argv[1]);
+    return process.platform === "win32"
+      ? selfPath.toLowerCase() === argPath.toLowerCase()
+      : selfPath === argPath;
   } catch {
     return false;
   }
