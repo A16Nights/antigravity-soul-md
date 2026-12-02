@@ -994,10 +994,6 @@
     function escapeHtml(s) {
       return String(s).replace(/[&<>"']/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
     }
-    function escapeJs(s) {
-      return String(s).replace(/\\/g, "\\\\").replace(/'/g, "\\'").replace(/"/g, "&quot;");
-    }
-
     try { applyTheme(localStorage.getItem("soul_md_theme") || "dark"); } catch {}
     refreshAll().catch((e) => toast("加载失败：" + e.message));
   </script>

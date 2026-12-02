@@ -121,7 +121,7 @@ export function handlePreInvocation(input = {}, options = {}) {
     const invocationNum = input.invocationNum ?? input.invocation_num ?? null;
     // 若本轮已注入完整工作区特例覆写，同步重钉会话快照并记录本轮已定锚，防止同轮第 2 步工具调用二次触发 initial_anchor
     if (wsOverride.shouldInject) {
-      if (conversationId && liveSnapshot && cfg.anchor?.sessionPinning !== false) {
+      if (conversationId && liveSnapshot) {
         pinSoulSession(conversationId, liveSnapshot, {
           dataDir,
           overwrite: true,

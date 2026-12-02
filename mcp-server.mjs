@@ -190,7 +190,7 @@ rl.on("line", (line) => {
         sendResponse(id, {
           protocolVersion: params?.protocolVersion || "2024-11-05",
           capabilities: { tools: {}, resources: {} },
-          serverInfo: { name: "soul-md", version: "2.5.1" }
+          serverInfo: { name: "soul-md", version: "2.6.0" }
         });
         break;
       case "ping":
