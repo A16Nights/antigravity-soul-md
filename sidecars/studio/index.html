@@ -312,13 +312,18 @@
     <!-- TAB 3: 分层记忆 -->
     <section id="tab-memory" class="card-list hidden">
       <div class="card">
-        <div class="row between" style="margin-bottom:8px;">
+        <div class="row between" style="margin-bottom:8px;flex-wrap:wrap;gap:8px;">
           <strong>记忆设置与检索</strong>
-          <div class="row">
+          <div class="row" style="gap:6px;flex-wrap:wrap;">
             <select id="mem-card" style="width:auto;" onchange="loadMemory()"></select>
             <select id="mem-scope" style="width:auto;" onchange="updateScope()">
               <option value="persona">按人设隔离 (persona)</option>
               <option value="global">全局共享 (global)</option>
+            </select>
+            <select id="mem-auto-mode" style="width:auto;" title="与「温感手记」页签同步：控制 AI 是否可自主增改/精简 core.md、topics 与手记" onchange="window.changeAutonomousModeFromMemory?.(this.value)">
+              <option value="off">自主增减：手动（关闭）</option>
+              <option value="append_only">自主增减：只增不删</option>
+              <option value="full">自主增减：全自主整理</option>
             </select>
           </div>
         </div>
@@ -337,6 +342,7 @@
           </div>
           <div class="row">
             <button onclick="promptNewTopic()">+ 新建主题</button>
+            <button id="btn-del-topic" onclick="window.deleteCurrentTopic?.()">删除主题</button>
             <button class="primary" onclick="saveTopicContent()">保存记忆</button>
           </div>
         </div>

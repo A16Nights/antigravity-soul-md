@@ -172,7 +172,8 @@ git clone https://github.com/A16Nights/antigravity-soul-md.git ~/.gemini/config/
 | `soul_memory_toggle` | 按人设卡单独开启或关闭长期记忆读写与注入 |
 | `memory_read` | 读取指定作用域（`persona`/`global`）的 `core.md` 或 `topics/<topic>.md` |
 | `memory_append` | 向 `core.md` 或指定 `topics/<topic>.md` 追加带时间戳的记忆段落 |
-| `memory_rewrite` | 整理、压缩并重写 `core.md` 或指定主题记忆文件正文 |
+| `memory_rewrite` | 整理、压缩并重写 `core.md` 或指定主题记忆文件正文（覆写前自动存入回收站） |
+| `memory_delete` | 删除不再需要的过时 `topics/<topic>.md` 主题文件（自动进回收站，`core.md` 受保护） |
 | `memory_search` | 跨 `core.md` 与所有 `topics/*.md` 按关键词快速检索历史记忆片段 |
 | `memory_journal` | 管理按月归档的温感相处手记流（`journal/YYYY-MM.md`）：支持追加、时间线读取、星标置顶与删除 |
 

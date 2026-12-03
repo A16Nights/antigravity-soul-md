@@ -280,6 +280,11 @@ const server = http.createServer(async (req, res) => {
         sendJson(res, 200, store.memoryAppend(body));
         return;
       }
+      if (req.method === "POST" && pathname === "/api/memory/delete-topic") {
+        const { topic, card, scope } = await readBody(req);
+        sendJson(res, 200, store.memoryDeleteTopic({ topic, card, scope }));
+        return;
+      }
       if (req.method === "GET" && pathname === "/api/memory/search") {
         const query = url.searchParams.get("q") || "";
         const card = url.searchParams.get("card") || undefined;

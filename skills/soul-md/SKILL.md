@@ -25,7 +25,8 @@ description: >-
 - `soul_memory_toggle(card, enabled?)`：按人设卡单独开启或关闭长期记忆
 - `memory_read(topic?, card?, scope?)`：读取 `core.md` 或 `topics/<topic>.md`；不传 `topic` 返回 `core` 和全部主题索引
 - `memory_append(content, topic?, heading?, card?, scope?)`：追加带时间标题的记忆条目
-- `memory_rewrite(content, topic?, card?, scope?)`：整理并重写记忆文件
+- `memory_rewrite(content, topic?, card?, scope?)`：整理并重写记忆文件（覆写前自动进 `.trash/` 回收站）
+- `memory_delete(topic, card?, scope?)`：删除不再需要的过时主题文件 `topics/<topic>.md`（自动进回收站，`core.md` 受保护不可删除）
 - `memory_search(query, card?, scope?)`：按关键词搜索所有记忆文件
 - `memory_journal(action, content?, tags?, pinned?, id?, month?, limit?, pinnedOnly?, card?, scope?)`：管理按月归档的温感相处手记流（`journal/YYYY-MM.md`），支持 `append` 追加、`list` 列出、`pin` 星标置顶约定（新会话 `SessionStart` 一次性优先唤醒，KV-Safe）与 `delete` 删除；v2.8.0 支持三档自主记忆模式（`off / append_only / full`）、星标硬保护（MCP 侧不可绕过）与 `.trash/` 安全回收站一键恢复
 

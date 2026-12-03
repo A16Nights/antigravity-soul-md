@@ -336,8 +336,9 @@ test("regression: MCP stdio blocks force-deleting pinned entries and blocks dele
     assert.match(delPinned.result.content[0].text, /星标保护/);
     assert.equal(store.journalList().entries.some((e) => e.id === pinned.entry.id), true);
 
-    // 2) 切换为 append_only 模式后，MCP 禁止删除普通手记
+    // 2) 切换为 append_only 模式后，MCP 禁止删除普通手记、禁止 rewrite 和 memory_delete
     store.updateJournalSettings({ autonomousMode: "append_only" });
+    store.memoryAppend({ topic: "temp-topic", content: "临时主题内容" });
     const delNormal = await callRpc(2, "tools/call", {
       name: "memory_journal",
       arguments: { action: "delete", id: normal.entry.id }
@@ -345,6 +346,40 @@ test("regression: MCP stdio blocks force-deleting pinned entries and blocks dele
     assert.equal(delNormal.result.isError, true);
     assert.match(delNormal.result.content[0].text, /只增不删/);
     assert.equal(store.journalList().entries.some((e) => e.id === normal.entry.id), true);
+
+    const rwBlocked = await callRpc(3, "tools/call", {
+      name: "memory_rewrite",
+      arguments: { topic: "core", content: "企图覆盖" }
+    });
+    assert.equal(rwBlocked.result.isError, true);
+    assert.match(rwBlocked.result.content[0].text, /只增不删/);
+
+    const delTopicBlocked = await callRpc(4, "tools/call", {
+      name: "memory_delete",
+      arguments: { topic: "temp-topic" }
+    });
+    assert.equal(delTopicBlocked.result.isError, true);
+    assert.match(delTopicBlocked.result.content[0].text, /只增不删/);
+
+    // 3) 切回 full 模式后，memory_delete 可安全删除过时 topic 并进回收站，但仍保护 core.md
+    store.updateJournalSettings({ autonomousMode: "full" });
+    const delCoreBlocked = await callRpc(5, "tools/call", {
+      name: "memory_delete",
+      arguments: { topic: "core" }
+    });
+    assert.equal(delCoreBlocked.result.isError, true);
+    assert.match(delCoreBlocked.result.content[0].text, /core\.md 受保护/);
+
+    const delTopicOk = await callRpc(6, "tools/call", {
+      name: "memory_delete",
+      arguments: { topic: "temp-topic" }
+    });
+    assert.equal(delTopicOk.result.isError, false);
+    assert.equal(store.memoryRead({ topic: "temp-topic" }).exists, false);
+    const trash = store.trashList();
+    assert.equal(trash.total, 1);
+    store.trashRestore({ fileName: trash.items[0].fileName });
+    assert.equal(store.memoryRead({ topic: "temp-topic" }).exists, true);
   } finally {
     child.kill();
     fs.rmSync(tmpRoot, { recursive: true, force: true });

@@ -34,8 +34,11 @@
     const jcfg = window.state.journal || {};
     const chkInject = document.getElementById("jrn-chk-inject");
     if (chkInject) chkInject.checked = jcfg.injectOnSessionStart !== false;
+    const modeVal = jcfg.autonomousMode || "off";
     const selAuto = document.getElementById("jrn-auto-mode");
-    if (selAuto) selAuto.value = jcfg.autonomousMode || "off";
+    if (selAuto) selAuto.value = modeVal;
+    const selMemAuto = document.getElementById("mem-auto-mode");
+    if (selMemAuto) selMemAuto.value = modeVal;
     const inpBudget = document.getElementById("jrn-max-chars");
     if (inpBudget) inpBudget.value = String(jcfg.injectMaxChars || 600);
     const inpPool = document.getElementById("jrn-pool-path");
@@ -55,6 +58,8 @@
         body: JSON.stringify({ injectOnSessionStart, autonomousMode, injectMaxChars, warmthPoolPath })
       });
       if (window.state) window.state.journal = updated;
+      const selMem = document.getElementById("mem-auto-mode");
+      if (selMem) selMem.value = updated.autonomousMode || "off";
       window.toast("温感手记与自主记忆配置已保存");
       await loadWarmthPool();
     } catch (err) {
@@ -344,10 +349,60 @@
     }
   }
 
+  async function changeAutonomousModeFromMemory(mode) {
+    try {
+      const updated = await window.api("/api/journal/settings", {
+        method: "POST",
+        body: JSON.stringify({ autonomousMode: String(mode || "off") })
+      });
+      if (window.state) window.state.journal = updated;
+      const selJrn = document.getElementById("jrn-auto-mode");
+      if (selJrn) selJrn.value = updated.autonomousMode || "off";
+      window.toast("自主记忆与手记模式已更新：" + (updated.autonomousMode === "full" ? "全自主整理" : updated.autonomousMode === "append_only" ? "只增不删" : "手动"));
+    } catch (err) {
+      window.toast("更新自主模式失败：" + err.message, true);
+    }
+  }
+
+  async function deleteCurrentTopic() {
+    const topicSel = document.getElementById("mem-topic");
+    const topic = String(topicSel?.value || "core").trim();
+    if (!topic || topic === "core") {
+      window.toast("core.md 为常驻核心记忆，受保护不可删除（可直接编辑保存精简）", true);
+      return;
+    }
+    const card = document.getElementById("mem-card")?.value || (window.state && window.state.defaultCard) || "";
+    const scope = document.getElementById("mem-scope")?.value || undefined;
+    const confirmOpts = {
+      title: "删除主题记忆",
+      message: `确认将主题「${topic}」移入安全回收站吗？`,
+      note: "移入回收站后可在「温感手记」页签底部一键恢复。",
+      okText: "确认移入回收站",
+      danger: true
+    };
+    const ok = typeof window.azureConfirm === "function"
+      ? await window.azureConfirm(confirmOpts)
+      : window.confirm(confirmOpts.message);
+    if (!ok) return;
+    try {
+      await window.api("/api/memory/delete-topic", {
+        method: "POST",
+        body: JSON.stringify({ topic, card, scope })
+      });
+      window.toast(`已将主题「${topic}」移入回收站`);
+      if (typeof window.loadMemory === "function") await window.loadMemory();
+      await loadJournalTrash();
+    } catch (err) {
+      window.toast("删除主题失败：" + err.message, true);
+    }
+  }
+
   window.renderJournalSelectors = renderJournalSelectors;
   window.saveJournalSettings = saveJournalSettings;
   window.loadJournal = loadJournal;
   window.submitJournalEntry = submitJournalEntry;
   window.loadWarmthPool = loadWarmthPool;
   window.loadJournalTrash = loadJournalTrash;
+  window.changeAutonomousModeFromMemory = changeAutonomousModeFromMemory;
+  window.deleteCurrentTopic = deleteCurrentTopic;
 })();

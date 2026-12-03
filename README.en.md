@@ -166,7 +166,8 @@ Restart or reload Antigravity (`Ctrl+R`), enable **Soul.md Studio** in **Plugins
 | `soul_memory_toggle` | Enable or disable long-term memory read/write/injection per persona card |
 | `memory_read` | Read `core.md` or `topics/<topic>.md` in `persona` or `global` scope |
 | `memory_append` | Append a timestamped memory entry to `core.md` or `topics/<topic>.md` |
-| `memory_rewrite` | Consolidate, compact, and rewrite `core.md` or a topical memory file |
+| `memory_rewrite` | Consolidate, compact, and rewrite `core.md` or a topical memory file (auto-snapshots to `.trash/`) |
+| `memory_delete` | Remove obsolete `topics/<topic>.md` files into `.trash/` (`core.md` is protected) |
 | `memory_search` | Keyword-search across `core.md` and all `topics/*.md` files |
 | `memory_journal` | Manage monthly warmth journal streams (`journal/YYYY-MM.md`): append, list timeline, pin/unpin, or delete entries (KV-Safe one-shot `SessionStart` wakeup, v2.8.0 3-tier autonomous memory mode, pin protection & `.trash/` restore) |
 

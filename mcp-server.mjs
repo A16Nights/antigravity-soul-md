@@ -96,13 +96,26 @@ const TOOLS = [
   },
   {
     name: "memory_rewrite",
-    description: "整理并重写 core 或指定 topic 的完整 Markdown 内容（用于合并去重、更新过时结论）。",
+    description: "整理并重写 core 或指定 topic 的完整 Markdown 内容（用于合并去重、更新或精简过时结论；覆写前自动留存回收站快照）。",
     inputSchema: {
       type: "object",
       required: ["content"],
       properties: {
         topic: { type: "string", description: "目标主题名，默认 'core'" },
         content: { type: "string", description: "重写后的完整 Markdown 内容" },
+        card: { type: "string", description: "可选：指定人设卡名称" },
+        scope: { type: "string", enum: ["persona", "global"] }
+      }
+    }
+  },
+  {
+    name: "memory_delete",
+    description: "删除不再需要的过时 topics/<topic>.md 主题记忆文件（删除前自动存入 .trash/ 安全回收站，core.md 受保护不可删除）。",
+    inputSchema: {
+      type: "object",
+      required: ["topic"],
+      properties: {
+        topic: { type: "string", description: "要删除的主题名（不可为 core）" },
         card: { type: "string", description: "可选：指定人设卡名称" },
         scope: { type: "string", enum: ["persona", "global"] }
       }
@@ -179,8 +192,20 @@ function dispatchTool(name, args = {}) {
       return store.memoryRead(args);
     case "memory_append":
       return store.memoryAppend(args);
-    case "memory_rewrite":
+    case "memory_rewrite": {
+      const jcfg = store.getConfig()?.journal || {};
+      if (jcfg.autonomousMode === "append_only") {
+        throw new Error("当前为「自主记录（只增不删）」模式，禁止通过 MCP 覆写或删减已有记忆");
+      }
       return store.memoryRewrite(args);
+    }
+    case "memory_delete": {
+      const jcfg = store.getConfig()?.journal || {};
+      if (jcfg.autonomousMode === "append_only") {
+        throw new Error("当前为「自主记录（只增不删）」模式，禁止通过 MCP 删除主题记忆");
+      }
+      return store.memoryDeleteTopic(args);
+    }
     case "memory_search":
       return store.memorySearch(args);
     case "memory_journal":
