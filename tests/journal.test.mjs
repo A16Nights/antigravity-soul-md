@@ -247,3 +247,40 @@ test("regression: Studio POST /api/journal/sync-lanxi ignores untrusted lanxiVau
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });
+
+test("autonomousMode injects SessionStart directive, protects pinned entries, and supports trash restore", () => {
+  const { tmpRoot, dataDir, store } = createTempStore();
+  try {
+    const statePath = path.join(dataDir, "ws-override-state.json");
+    store.updateJournalSettings({ autonomousMode: "full" });
+    const startRes = evaluateSessionStart({ conversationId: "auto-conv-1" }, { store, statePath });
+    assert.equal(startRes.shouldInject, true);
+    assert.match(startRes.text, /自主记忆与手记授权/);
+    assert.match(startRes.text, /全自主整理模式/);
+
+    // 星标硬保护：无 force 时拒绝删除，force=true 时删除并落入回收站
+    const pinned = store.journalAppend({ content: "妈妈和小仓唯的星标约定。", pinned: true });
+    assert.throws(() => store.journalDelete({ id: pinned.entry.id }), /星标保护/);
+    const delRes = store.journalDelete({ id: pinned.entry.id, force: true });
+    assert.equal(delRes.deleted, true);
+    assert.equal(store.journalList().total, 0);
+
+    // 回收站一键恢复手记
+    const trash = store.trashList();
+    assert.equal(trash.total, 1);
+    const restored = store.trashRestore({ fileName: trash.items[0].fileName });
+    assert.equal(restored.restored, true);
+    assert.equal(store.journalList().total, 1);
+
+    // memoryRewrite 自动备份旧版并可从回收站恢复
+    store.memoryAppend({ topic: "core", content: "初始核心记忆内容" });
+    store.memoryRewrite({ topic: "core", content: "# 核心记忆\n\n精简后的新内容" });
+    const trash2 = store.trashList();
+    assert.equal(trash2.total, 1);
+    store.trashRestore({ fileName: trash2.items[0].fileName });
+    const coreAfter = store.memoryRead({ topic: "core" });
+    assert.match(coreAfter.content, /初始核心记忆内容/);
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});

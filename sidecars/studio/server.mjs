@@ -332,6 +332,18 @@ const server = http.createServer(async (req, res) => {
         sendJson(res, 200, store.journalSyncToLanxi({ content, tags, title, card }));
         return;
       }
+      if (req.method === "GET" && pathname === "/api/journal/trash") {
+        const card = url.searchParams.get("card") || undefined;
+        const scope = url.searchParams.get("scope") || undefined;
+        const limit = Number(url.searchParams.get("limit")) || 20;
+        sendJson(res, 200, store.trashList({ card, scope, limit }));
+        return;
+      }
+      if (req.method === "POST" && pathname === "/api/journal/trash/restore") {
+        const { fileName, card, scope } = await readBody(req);
+        sendJson(res, 200, store.trashRestore({ fileName, card, scope }));
+        return;
+      }
       sendJson(res, 404, { error: "API route not found" });
     } catch (err) {
       const code = Number.isInteger(err?.statusCode) ? err.statusCode : 400;

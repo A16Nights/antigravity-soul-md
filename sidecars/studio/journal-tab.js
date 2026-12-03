@@ -34,6 +34,8 @@
     const jcfg = window.state.journal || {};
     const chkInject = document.getElementById("jrn-chk-inject");
     if (chkInject) chkInject.checked = jcfg.injectOnSessionStart !== false;
+    const selAuto = document.getElementById("jrn-auto-mode");
+    if (selAuto) selAuto.value = jcfg.autonomousMode || "off";
     const inpBudget = document.getElementById("jrn-max-chars");
     if (inpBudget) inpBudget.value = String(jcfg.injectMaxChars || 600);
     const inpPool = document.getElementById("jrn-pool-path");
@@ -45,14 +47,15 @@
   async function saveJournalSettings() {
     try {
       const injectOnSessionStart = Boolean(document.getElementById("jrn-chk-inject")?.checked);
+      const autonomousMode = String(document.getElementById("jrn-auto-mode")?.value || "off");
       const injectMaxChars = Number(document.getElementById("jrn-max-chars")?.value) || 600;
       const warmthPoolPath = String(document.getElementById("jrn-pool-path")?.value || "").trim();
       const updated = await window.api("/api/journal/settings", {
         method: "POST",
-        body: JSON.stringify({ injectOnSessionStart, injectMaxChars, warmthPoolPath })
+        body: JSON.stringify({ injectOnSessionStart, autonomousMode, injectMaxChars, warmthPoolPath })
       });
       if (window.state) window.state.journal = updated;
-      window.toast("温感手记配置已保存");
+      window.toast("温感手记与自主记忆配置已保存");
       await loadWarmthPool();
     } catch (err) {
       window.toast("保存配置失败：" + err.message, true);
@@ -171,10 +174,11 @@
           try {
             await window.api("/api/journal/delete", {
               method: "POST",
-              body: JSON.stringify({ id: item.id, card })
+              body: JSON.stringify({ id: item.id, force: true, card })
             });
-            window.toast("已删除该条手记");
+            window.toast("已移入回收站（可随时一键恢复）");
             await loadJournal();
+            await loadJournalTrash();
           } catch (err) {
             window.toast("删除手记失败：" + err.message, true);
           }
@@ -286,9 +290,50 @@
     }
   }
 
+  async function loadJournalTrash() {
+    const box = document.getElementById("jrn-trash-list");
+    if (!box) return;
+    const card = getSelectedJournalCard();
+    try {
+      const data = await window.api("/api/journal/trash?" + new URLSearchParams({ card, limit: "20" }).toString());
+      box.innerHTML = "";
+      if (!data.items || !data.items.length) {
+        box.appendChild(el("div", { class: "meta" }, "回收站为空（自主清理或覆写记忆前会自动留存快照）。"));
+        return;
+      }
+      for (const item of data.items) {
+        const row = el("div", { class: "card", style: "padding:8px 12px;margin-bottom:6px;" });
+        const head = el("div", { class: "row between", style: "margin-bottom:4px;gap:8px;flex-wrap:wrap;" });
+        head.appendChild(el("span", { class: "meta" }, `${item.title} · ${(item.savedAt || "").slice(0, 19).replace("T", " ")}`));
+        head.appendChild(el("button", {
+          onclick: async () => {
+            try {
+              await window.api("/api/journal/trash/restore", {
+                method: "POST",
+                body: JSON.stringify({ fileName: item.fileName, card })
+              });
+              window.toast("已从回收站恢复 ✨");
+              await loadJournal();
+              await loadJournalTrash();
+            } catch (err) {
+              window.toast("恢复失败：" + err.message, true);
+            }
+          }
+        }, "↩️ 一键恢复"));
+        row.appendChild(head);
+        row.appendChild(el("div", { style: "white-space:pre-wrap;font-size:12px;opacity:0.88;" }, item.preview));
+        box.appendChild(row);
+      }
+    } catch (err) {
+      box.innerHTML = "";
+      box.appendChild(el("div", { class: "meta" }, "加载回收站失败：" + err.message));
+    }
+  }
+
   window.renderJournalSelectors = renderJournalSelectors;
   window.saveJournalSettings = saveJournalSettings;
   window.loadJournal = loadJournal;
   window.submitJournalEntry = submitJournalEntry;
   window.loadWarmthPool = loadWarmthPool;
+  window.loadJournalTrash = loadJournalTrash;
 })();

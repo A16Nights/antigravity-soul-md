@@ -117,7 +117,9 @@ export function evaluateSessionStart(input = {}, { store, statePath = OVERRIDE_S
   const cfg = s.getConfig();
   const wsRes = evaluateWorkspaceOverrideSession(input, { store: s, statePath });
   const activeCard = wsRes.binding?.matched ? wsRes.binding.card : cfg.defaultCard;
-  let warmthText = s.buildWarmthWakeupSection(activeCard, cfg);
+  const warmthOnly = s.buildWarmthWakeupSection(activeCard, cfg);
+  const autoDirective = s.buildAutonomousDirectiveSection(activeCard, cfg);
+  let warmthText = [warmthOnly, autoDirective].filter(Boolean).join("\n\n");
 
   const cid = String(input.conversationId || input.conversation_id || "").trim();
   if (warmthText && cid) {

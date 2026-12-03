@@ -168,7 +168,7 @@ Restart or reload Antigravity (`Ctrl+R`), enable **Soul.md Studio** in **Plugins
 | `memory_append` | Append a timestamped memory entry to `core.md` or `topics/<topic>.md` |
 | `memory_rewrite` | Consolidate, compact, and rewrite `core.md` or a topical memory file |
 | `memory_search` | Keyword-search across `core.md` and all `topics/*.md` files |
-| `memory_journal` | Manage monthly warmth journal streams (`journal/YYYY-MM.md`): append, list timeline, pin/unpin, or delete entries (KV-Safe one-shot `SessionStart` wakeup) |
+| `memory_journal` | Manage monthly warmth journal streams (`journal/YYYY-MM.md`): append, list timeline, pin/unpin, or delete entries (KV-Safe one-shot `SessionStart` wakeup, v2.8.0 3-tier autonomous memory mode, pin protection & `.trash/` restore) |
 
 ### 🧭 Persona Resolution Priority
 

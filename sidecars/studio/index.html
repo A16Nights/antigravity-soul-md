@@ -364,6 +364,14 @@
             <span>新会话开场一次性注入温感手记（不破 KV-Cache）</span>
           </label>
           <label style="display:inline-flex;align-items:center;gap:4px;font-size:12px;">
+            <span>自主记忆与手记</span>
+            <select id="jrn-auto-mode" style="width:auto;padding:3px 6px;font-size:12px;">
+              <option value="off">手动（关闭）</option>
+              <option value="append_only">自主记录（只增不删）</option>
+              <option value="full">全自主（自主写手记与清理）</option>
+            </select>
+          </label>
+          <label style="display:inline-flex;align-items:center;gap:4px;font-size:12px;">
             <span>预算字数</span>
             <input id="jrn-max-chars" type="number" min="200" max="2400" step="100" value="600" style="width:76px;padding:3px 6px;" />
           </label>
@@ -404,6 +412,14 @@
         </div>
         <div id="jrn-pool-meta" class="meta" style="margin-bottom:8px;">加载中...</div>
         <div id="jrn-pool-list" class="card-list"></div>
+      </div>
+
+      <div class="card">
+        <div class="row between" style="margin-bottom:6px;flex-wrap:wrap;gap:8px;">
+          <strong>安全回收站（自主清理 / 覆写前自动备份，可一键恢复）</strong>
+          <button onclick="loadJournalTrash()">刷新回收站</button>
+        </div>
+        <div id="jrn-trash-list" class="card-list"></div>
       </div>
     </section>
   </main>
@@ -478,6 +494,7 @@
       if (name === "journal") {
         window.loadJournal?.();
         window.loadWarmthPool?.();
+        window.loadJournalTrash?.();
       }
     }
 
