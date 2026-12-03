@@ -72,7 +72,7 @@ test("SoulStore persona CRUD, switching, workspace override, and layered memorie
   }
 });
 
-test("Soul.md MCP stdio server (11 tools) and Studio Sidecar HTTP server", async () => {
+test("Soul.md MCP stdio server (12 tools) and Studio Sidecar HTTP server", async () => {
   const tmpData = fs.mkdtempSync(path.join(os.tmpdir(), "soul-e2e-"));
   const env = { ...process.env, SOUL_MD_DATA_DIR: tmpData };
 

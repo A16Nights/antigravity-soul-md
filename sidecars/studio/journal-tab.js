@@ -106,9 +106,14 @@
     bar.innerHTML = "";
 
     const validSet = new Set(availableTags.map((x) => x.tag));
+    let pruned = false;
     for (const t of [...selectedJournalTags]) {
-      if (!validSet.has(t)) selectedJournalTags.delete(t);
+      if (!validSet.has(t)) {
+        selectedJournalTags.delete(t);
+        pruned = true;
+      }
     }
+    if (pruned) return true;
 
     if (!availableTags.length) {
       if (summary) summary.textContent = "";
@@ -154,6 +159,7 @@
     } else if (summary) {
       summary.textContent = `共 ${availableTags.length} 个标签，可点击多选筛选`;
     }
+    return false;
   }
 
   async function loadJournal() {
@@ -179,14 +185,19 @@
       if (monthSel) {
         const cur = monthSel.value;
         monthSel.innerHTML = "";
-        monthSel.appendChild(el("option", { value: "" }, `全部月份 (${data.total || 0})`));
+        const totalAll = data.totalAll ?? data.total ?? 0;
+        monthSel.appendChild(el("option", { value: "" }, `全部月份 (${totalAll})`));
         for (const m of data.months || []) {
           monthSel.appendChild(el("option", { value: m }, m));
         }
         if (cur && (data.months || []).includes(cur)) monthSel.value = cur;
       }
-      renderJournalTagBar(data.availableTags || []);
-      renderNewEntryTagBar(data.availableTags || []);
+      renderNewEntryTagBar(data.allTags || data.availableTags || []);
+      const pruned = renderJournalTagBar(data.availableTags || []);
+      if (pruned) {
+        await loadJournal();
+        return;
+      }
       renderJournalEntries(data.entries || [], card);
     } catch (err) {
       const box = document.getElementById("jrn-list");
@@ -468,6 +479,8 @@
       if (selJrn) selJrn.value = updated.autonomousMode || "off";
       window.toast("自主记忆与手记模式已更新：" + (updated.autonomousMode === "full" ? "全自主整理" : updated.autonomousMode === "append_only" ? "只增不删" : "手动"));
     } catch (err) {
+      const selMem = document.getElementById("mem-auto-mode");
+      if (selMem) selMem.value = window.state?.journal?.autonomousMode || "off";
       window.toast("更新自主模式失败：" + err.message, true);
     }
   }

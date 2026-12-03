@@ -52,6 +52,18 @@ test("journal append, list, pin, delete & warmth wakeup budget", () => {
     assert.equal(andEmpty.total, 0);
     const orFiltered = store.journalList({ tags: ["约定", "里程碑"], tagMode: "any" });
     assert.equal(orFiltered.total, 2);
+    // 超过 8 个筛选标签时不被 normalizeTags 截断，且 pinnedOnly 不影响 allTags / totalAll
+    const manyTagsOr = store.journalList({
+      tags: ["t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8", "里程碑"],
+      tagMode: "any",
+      pinnedOnly: false
+    });
+    assert.equal(manyTagsOr.total, 1);
+    assert.equal(manyTagsOr.totalAll, 2);
+    const pinnedView = store.journalList({ pinnedOnly: true });
+    assert.equal(pinnedView.total, 1);
+    assert.equal(pinnedView.totalAll, 2);
+    assert.ok(pinnedView.allTags.some((x) => x.tag === "里程碑"));
 
     const wakeup = store.buildWarmthWakeupSection("小仓唯");
     assert.match(wakeup, /\[Soul\.md · 温感手记唤醒 · 小仓唯\]/);
