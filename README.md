@@ -95,7 +95,8 @@
 ### 4. 分层 Markdown 文件记忆（`core.md` + `topics/*.md`）与独立记忆开关
 - **双层结构**：
   - `core.md`（核心常驻记忆）：随当前人设自动注入上下文（带字符预算上限保护）；
-  - `topics/*.md`（按主题拆分的扩展记忆）：通过面板或 MCP 工具按需新建主题、检索关键词、追加带时间戳记录或整理重写。
+  - `topics/*.md`（按主题拆分的扩展记忆）：通过面板或 MCP 工具按需新建主题、检索关键词、追加带时间戳记录或整理重写；
+  - `journal/YYYY-MM.md`（**v2.7.0 温感相处手记流**）：按月归档人设相处手记与星标约定，仅在 `SessionStart` 新会话开场按字符预算一次性轻唤醒（KV-Safe，绝不每轮改动前缀）；侧栏「温感手记」页签支持星标置顶、晋升 `core.md`、一键同步蓝汐 `self` 层，以及可选只读抽样本地 JSONL 候选池进行回哺。
 - **双作用域支持**：支持 `persona`（按人设卡完全隔离，互不串戏）与 `global`（所有人设共享通用背景）两种记忆作用域。
 - **单卡独立记忆开关（`soul_memory_toggle`）**：可为每张人设卡单独开启或关闭长期记忆（例如角色扮演人设开启记忆，纯代码评审人设关闭记忆），并与 **[蓝汐（Lanxi Memory）](https://github.com/A16Nights/antigravity-lanxi-memory)** 自动联动。
 
@@ -173,6 +174,7 @@ git clone https://github.com/A16Nights/antigravity-soul-md.git ~/.gemini/config/
 | `memory_append` | 向 `core.md` 或指定 `topics/<topic>.md` 追加带时间戳的记忆段落 |
 | `memory_rewrite` | 整理、压缩并重写 `core.md` 或指定主题记忆文件正文 |
 | `memory_search` | 跨 `core.md` 与所有 `topics/*.md` 按关键词快速检索历史记忆片段 |
+| `memory_journal` | 管理按月归档的温感相处手记流（`journal/YYYY-MM.md`）：支持追加、时间线读取、星标置顶与删除 |
 
 ### 🧭 人设生效优先级
 

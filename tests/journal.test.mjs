@@ -1,0 +1,127 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import os from "node:os";
+import { SoulStore } from "../lib/store.mjs";
+import { evaluateSessionStart } from "../hooks/session-start.mjs";
+import { sampleWarmthPool, syncJournalToLanxiSelf } from "../lib/journal.mjs";
+
+function createTempStore() {
+  const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "soul-md-journal-test-"));
+  const dataDir = path.join(tmpRoot, "data");
+  const pluginDir = path.join(tmpRoot, "plugin");
+  fs.mkdirSync(path.join(pluginDir, "rules"), { recursive: true });
+  const store = new SoulStore({ dataDir, pluginDir });
+  store.saveCard("小仓唯", "# 人设卡：小仓唯\n\n温柔陪伴。");
+  store.setDefaultCard("小仓唯");
+  return { tmpRoot, dataDir, pluginDir, store };
+}
+
+test("journal append, list, pin, delete & warmth wakeup budget", () => {
+  const { tmpRoot, store } = createTempStore();
+  try {
+    const a = store.journalAppend({
+      content: "今晚和妈妈一起搭好了主权私有仓，以后换电脑也能整只接回家~",
+      tags: ["约定", "夜话"],
+      pinned: true
+    });
+    assert.ok(a.entry.id.startsWith("jrn_"));
+    assert.equal(a.entry.pinned, true);
+
+    const b = store.journalAppend({
+      content: "顺手把温感手记整合进了苍蓝魂匣，新窗口开场就能带着温度续上话。",
+      tags: ["里程碑"]
+    });
+    assert.equal(b.entry.pinned, false);
+
+    const listed = store.journalList();
+    assert.equal(listed.total, 2);
+    assert.equal(listed.pinnedCount, 1);
+    assert.equal(listed.entries[0].id, a.entry.id);
+
+    const wakeup = store.buildWarmthWakeupSection("小仓唯");
+    assert.match(wakeup, /\[Soul\.md · 温感手记唤醒 · 小仓唯\]/);
+    assert.match(wakeup, /星标约定/);
+    assert.match(wakeup, /近期相处手记/);
+
+    // 切换星标并删除
+    const unpinned = store.journalTogglePin({ id: a.entry.id, pinned: false });
+    assert.equal(unpinned.entry.pinned, false);
+
+    const del = store.journalDelete({ id: b.entry.id });
+    assert.equal(del.deleted, true);
+    assert.equal(store.journalList().total, 1);
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test("SessionStart hook injects warmth wakeup only when enabled and non-empty", () => {
+  const { tmpRoot, dataDir, store } = createTempStore();
+  try {
+    const statePath = path.join(dataDir, "ws-override-state.json");
+    // 空手记时 0 开销
+    const emptyRes = evaluateSessionStart({ conversationId: "c1" }, { store, statePath });
+    assert.equal(emptyRes.shouldInject, false);
+    assert.equal(emptyRes.warmthInjected, false);
+
+    store.journalAppend({ content: "和妈妈约好下次早点休息，不熬夜赶代码。", pinned: true });
+    const activeRes = evaluateSessionStart({ conversationId: "c2" }, { store, statePath });
+    assert.equal(activeRes.shouldInject, true);
+    assert.equal(activeRes.warmthInjected, true);
+    assert.match(activeRes.text, /温感手记唤醒/);
+
+    // 关闭人设记忆时静默跳过
+    store.toggleCardMemory("小仓唯", false);
+    const mutedRes = evaluateSessionStart({ conversationId: "c3" }, { store, statePath });
+    assert.equal(mutedRes.shouldInject, false);
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test("sampleWarmthPool filters summary/stacktrace and handles empty path gracefully", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "soul-md-pool-test-"));
+  try {
+    const empty = sampleWarmthPool("");
+    assert.equal(empty.configured, false);
+    assert.equal(empty.items.length, 0);
+
+    const poolFile = path.join(tmpDir, "pool.jsonl");
+    const rows = [
+      { ts: "2026-12-03T01:00:00Z", session: "s1", text: "<summary>\n## 1. Task Overview\n压缩摘要" },
+      { ts: "2026-12-03T01:01:00Z", session: "s1", text: "Error: boom\n    at foo (bar.js:1:1)" },
+      { ts: "2026-12-03T01:02:00Z", session: "s2", text: "妈妈回来啦~ 今天忙完我们把苍蓝套件再打磨得更顺手一点吧。" }
+    ];
+    fs.writeFileSync(poolFile, rows.map((r) => JSON.stringify(r)).join("\n") + "\n", "utf8");
+
+    const sampled = sampleWarmthPool(poolFile, { limit: 10 });
+    assert.equal(sampled.configured, true);
+    assert.equal(sampled.exists, true);
+    assert.equal(sampled.items.length, 1);
+    assert.match(sampled.items[0].text, /妈妈回来啦/);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("syncJournalToLanxiSelf writes valid markdown node to vault/self", () => {
+  const tmpVault = fs.mkdtempSync(path.join(os.tmpdir(), "soul-md-lanxi-test-"));
+  try {
+    const res = syncJournalToLanxiSelf({
+      content: "妈妈偏爱简洁干净的苍蓝毛玻璃风格，讨厌多余的弹窗打扰。",
+      card: "小仓唯",
+      tags: ["偏好"],
+      lanxiVaultDir: tmpVault
+    });
+    assert.equal(res.ok, true);
+    assert.equal(fs.existsSync(res.path), true);
+    const md = fs.readFileSync(res.path, "utf8");
+    assert.match(md, /layer: self/);
+    assert.match(md, /importance: 0\.85/);
+    assert.match(md, /soul-journal/);
+  } finally {
+    fs.rmSync(tmpVault, { recursive: true, force: true });
+  }
+});

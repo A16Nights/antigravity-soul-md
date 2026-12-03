@@ -222,6 +222,7 @@
     <button class="tab active" data-tab="cards" onclick="switchTab('cards')">人设卡</button>
     <button class="tab" data-tab="workspaces" onclick="switchTab('workspaces')">工作区绑定</button>
     <button class="tab" data-tab="memory" onclick="switchTab('memory')">分层记忆</button>
+    <button class="tab" data-tab="journal" onclick="switchTab('journal')">温感手记</button>
   </div>
 
   <main>
@@ -342,6 +343,69 @@
         <textarea id="mem-editor" placeholder="core.md 会自动随人设卡注入，topics/*.md 按需读取..."></textarea>
       </div>
     </section>
+
+    <!-- TAB 4: 温感手记 & 回哺收件箱 -->
+    <section id="tab-journal" class="card-list hidden">
+      <div class="card">
+        <div class="row between" style="margin-bottom:8px;flex-wrap:wrap;gap:8px;">
+          <strong>温感手记流（按月归档 · KV-Safe 开场轻唤醒）</strong>
+          <div class="row" style="gap:8px;flex-wrap:wrap;">
+            <select id="jrn-card" style="width:auto;" onchange="loadJournal()"></select>
+            <select id="jrn-month" style="width:auto;" onchange="loadJournal()"></select>
+            <label style="display:inline-flex;align-items:center;gap:4px;font-size:12px;cursor:pointer;">
+              <input type="checkbox" id="jrn-pinned-only" onchange="loadJournal()" style="width:auto;margin:0;accent-color:var(--accent);" />
+              <span>仅看星标</span>
+            </label>
+          </div>
+        </div>
+        <div class="row" style="margin-bottom:8px;gap:8px;flex-wrap:wrap;align-items:center;">
+          <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;">
+            <input type="checkbox" id="jrn-chk-inject" style="width:auto;margin:0;accent-color:var(--accent);" />
+            <span>新会话开场一次性注入温感手记（不破 KV-Cache）</span>
+          </label>
+          <label style="display:inline-flex;align-items:center;gap:4px;font-size:12px;">
+            <span>预算字数</span>
+            <input id="jrn-max-chars" type="number" min="200" max="2400" step="100" value="600" style="width:76px;padding:3px 6px;" />
+          </label>
+        </div>
+        <div class="row" style="margin-bottom:8px;gap:8px;">
+          <input id="jrn-pool-path" placeholder="可选：本地 JSONL 候选池路径（例如 D:\AI\azure-pivot\reference-pool.jsonl，留空零依赖）" style="flex:1;" />
+          <button class="primary" onclick="saveJournalSettings()">保存配置</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="row between" style="margin-bottom:8px;flex-wrap:wrap;gap:8px;">
+          <strong>写一条新相处手记</strong>
+          <label style="display:inline-flex;align-items:center;gap:4px;font-size:12px;cursor:pointer;">
+            <input type="checkbox" id="jrn-new-pin" style="width:auto;margin:0;accent-color:var(--accent);" />
+            <span>★ 设为星标约定（开场优先唤醒）</span>
+          </label>
+        </div>
+        <textarea id="jrn-input" style="min-height:84px;" placeholder="记下今天的夜话、重要约定或想留给下次见面的温度..."></textarea>
+        <div class="row" style="margin-top:8px;gap:8px;">
+          <input id="jrn-tags" placeholder="标签（空格或逗号分隔，如：夜话 约定）" style="flex:1;" />
+          <button class="primary" onclick="submitJournalEntry()">写入手记</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <strong style="display:block;margin-bottom:8px;">手记时间线</strong>
+        <div id="jrn-list" class="card-list"></div>
+      </div>
+
+      <div class="card">
+        <div class="row between" style="margin-bottom:6px;flex-wrap:wrap;gap:8px;">
+          <strong>回哺收件箱（本地 JSONL 候选池只读抽样）</strong>
+          <div class="row" style="gap:6px;">
+            <input id="jrn-pool-q" placeholder="按关键词筛选片段..." style="width:180px;" onkeydown="if(event.key==='Enter')loadWarmthPool()" />
+            <button onclick="loadWarmthPool()">刷新抽样</button>
+          </div>
+        </div>
+        <div id="jrn-pool-meta" class="meta" style="margin-bottom:8px;">加载中...</div>
+        <div id="jrn-pool-list" class="card-list"></div>
+      </div>
+    </section>
   </main>
 
   <div id="toast" class="toast"></div>
@@ -406,10 +470,15 @@
 
     function switchTab(name) {
       document.querySelectorAll(".tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
-      ["cards", "workspaces", "memory"].forEach((t) => {
-        document.getElementById("tab-" + t).classList.toggle("hidden", t !== name);
+      ["cards", "workspaces", "memory", "journal"].forEach((t) => {
+        const sec = document.getElementById("tab-" + t);
+        if (sec) sec.classList.toggle("hidden", t !== name);
       });
       if (name === "memory") loadMemory();
+      if (name === "journal") {
+        window.loadJournal?.();
+        window.loadWarmthPool?.();
+      }
     }
 
     async function refreshAll(manual = false) {
@@ -417,6 +486,7 @@
       if (manual && btn) btn.classList.add("spinning");
       try {
         state = await api("/api/state");
+        window.state = state;
       } finally {
         if (manual && btn) setTimeout(() => btn.classList.remove("spinning"), 260);
       }
@@ -453,6 +523,7 @@
       renderCards();
       renderWorkspaces();
       renderMemSelectors();
+      window.renderJournalSelectors?.();
       // 若用户当前正在编辑同一张人设卡且有未保存改动，不静默覆盖编辑器内容
       if (selectedCard && (!cardEditorDirty || selectedCard !== prevSelected)) {
         await selectCard(selectedCard);
@@ -1148,6 +1219,7 @@
   else start();
 })();
 </script>
+<script src="/journal-tab.js"></script>
 
 </body>
 </html>

@@ -120,6 +120,26 @@ const TOOLS = [
         scope: { type: "string", enum: ["persona", "global"] }
       }
     }
+  },
+  {
+    name: "memory_journal",
+    description: "管理按月归档的温感相处手记流（journal/YYYY-MM.md）：支持追加手记、读取时间线、星标置顶约定或删除条目。",
+    inputSchema: {
+      type: "object",
+      required: ["action"],
+      properties: {
+        action: { type: "string", enum: ["append", "list", "pin", "delete"], description: "操作类型：append 追加、list 列出、pin 切换置顶、delete 删除" },
+        content: { type: "string", description: "action=append 时的手记正文（建议 1~4 句自然带温度的记录）" },
+        tags: { type: "array", items: { type: "string" }, description: "可选标签数组，例如 ['夜话', '约定']" },
+        pinned: { type: "boolean", description: "可选：是否星标置顶（新会话开场优先唤醒）" },
+        id: { type: "string", description: "action=pin 或 delete 时的手记 ID" },
+        month: { type: "string", description: "action=list 时按月份筛选（YYYY-MM）" },
+        limit: { type: "number", description: "action=list 时最多返回条数" },
+        pinnedOnly: { type: "boolean", description: "action=list 时是否仅返回星标条目" },
+        card: { type: "string", description: "可选：指定人设卡名称" },
+        scope: { type: "string", enum: ["persona", "global"] }
+      }
+    }
   }
 ];
 
@@ -163,6 +183,19 @@ function dispatchTool(name, args = {}) {
       return store.memoryRewrite(args);
     case "memory_search":
       return store.memorySearch(args);
+    case "memory_journal":
+      switch (args.action) {
+        case "list":
+          return store.journalList(args);
+        case "append":
+          return store.journalAppend(args);
+        case "pin":
+          return store.journalTogglePin(args);
+        case "delete":
+          return store.journalDelete(args);
+        default:
+          throw new Error(`Unsupported memory_journal action: ${args.action}`);
+      }
     default:
       throw new Error(`Unknown tool: ${name}`);
   }
@@ -190,7 +223,7 @@ rl.on("line", (line) => {
         sendResponse(id, {
           protocolVersion: params?.protocolVersion || "2024-11-05",
           capabilities: { tools: {}, resources: {} },
-          serverInfo: { name: "soul-md", version: "2.6.0" }
+          serverInfo: { name: "soul-md", version: "2.7.0" }
         });
         break;
       case "ping":

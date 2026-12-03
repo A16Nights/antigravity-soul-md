@@ -157,6 +157,15 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  if (req.method === "GET" && pathname === "/journal-tab.js") {
+    const jsPath = path.join(__dirname, "journal-tab.js");
+    if (fs.existsSync(jsPath)) {
+      res.writeHead(200, { "Content-Type": "application/javascript; charset=utf-8" });
+      res.end(fs.readFileSync(jsPath, "utf8"));
+      return;
+    }
+  }
+
   if (pathname.startsWith("/api/")) {
     if (!checkAuth(req, url)) {
       sendJson(res, 401, { error: "Unauthorized" });
@@ -276,6 +285,51 @@ const server = http.createServer(async (req, res) => {
         const card = url.searchParams.get("card") || undefined;
         const scope = url.searchParams.get("scope") || undefined;
         sendJson(res, 200, store.memorySearch({ query, card, scope }));
+        return;
+      }
+      if (req.method === "GET" && pathname === "/api/journal/list") {
+        const card = url.searchParams.get("card") || undefined;
+        const scope = url.searchParams.get("scope") || undefined;
+        const month = url.searchParams.get("month") || "";
+        const pinnedOnly = url.searchParams.get("pinnedOnly") === "1";
+        const limit = Number(url.searchParams.get("limit")) || 50;
+        sendJson(res, 200, store.journalList({ card, scope, month, limit, pinnedOnly }));
+        return;
+      }
+      if (req.method === "POST" && pathname === "/api/journal/append") {
+        const body = await readBody(req);
+        sendJson(res, 200, store.journalAppend(body));
+        return;
+      }
+      if (req.method === "POST" && pathname === "/api/journal/pin") {
+        const body = await readBody(req);
+        sendJson(res, 200, store.journalTogglePin(body));
+        return;
+      }
+      if (req.method === "POST" && pathname === "/api/journal/delete") {
+        const body = await readBody(req);
+        sendJson(res, 200, store.journalDelete(body));
+        return;
+      }
+      if (req.method === "POST" && pathname === "/api/journal/settings") {
+        const body = await readBody(req);
+        sendJson(res, 200, store.updateJournalSettings(body));
+        return;
+      }
+      if (req.method === "GET" && pathname === "/api/journal/pool") {
+        const query = url.searchParams.get("q") || "";
+        const limit = Number(url.searchParams.get("limit")) || 20;
+        sendJson(res, 200, store.journalSamplePool({ limit, query }));
+        return;
+      }
+      if (req.method === "POST" && pathname === "/api/journal/promote-core") {
+        const body = await readBody(req);
+        sendJson(res, 200, store.journalPromoteToCore(body));
+        return;
+      }
+      if (req.method === "POST" && pathname === "/api/journal/sync-lanxi") {
+        const body = await readBody(req);
+        sendJson(res, 200, store.journalSyncToLanxi(body));
         return;
       }
       sendJson(res, 404, { error: "API route not found" });

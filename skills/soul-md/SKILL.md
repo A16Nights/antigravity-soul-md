@@ -27,6 +27,7 @@ description: >-
 - `memory_append(content, topic?, heading?, card?, scope?)`：追加带时间标题的记忆条目
 - `memory_rewrite(content, topic?, card?, scope?)`：整理并重写记忆文件
 - `memory_search(query, card?, scope?)`：按关键词搜索所有记忆文件
+- `memory_journal(action, content?, tags?, pinned?, id?, month?, limit?, pinnedOnly?, card?, scope?)`：管理按月归档的温感相处手记流（`journal/YYYY-MM.md`），支持 `append` 追加、`list` 列出、`pin` 星标置顶约定（新会话 `SessionStart` 一次性优先唤醒，KV-Safe）与 `delete` 删除
 
 ## 规则生效顺序
 1. 工作区绑定（自动写入 `<workspace>\.agents\rules\soul-md.md`）

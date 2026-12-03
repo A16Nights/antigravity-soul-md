@@ -87,13 +87,35 @@ export function evaluateWorkspaceOverrideSession(input = {}, { store, statePath 
   return { shouldInject: true, binding, fp, text };
 }
 
+export function evaluateSessionStart(input = {}, { store, statePath = OVERRIDE_STATE_PATH } = {}) {
+  const s = store || new SoulStore();
+  const cfg = s.getConfig();
+  const wsRes = evaluateWorkspaceOverrideSession(input, { store: s, statePath });
+  const activeCard = wsRes.binding?.matched ? wsRes.binding.card : cfg.defaultCard;
+  const warmthText = s.buildWarmthWakeupSection(activeCard, cfg);
+
+  const parts = [];
+  if (wsRes.shouldInject && wsRes.text) parts.push(wsRes.text);
+  if (warmthText) parts.push(warmthText);
+
+  if (parts.length === 0) {
+    return { shouldInject: false, wsOverride: wsRes, warmthInjected: false, text: "" };
+  }
+  return {
+    shouldInject: true,
+    wsOverride: wsRes,
+    warmthInjected: Boolean(warmthText),
+    text: parts.join("\n\n")
+  };
+}
+
 async function main() {
   const raw = await readStdin();
   let input = {};
   if (raw) {
     try { input = JSON.parse(raw) || {}; } catch {}
   }
-  const res = evaluateWorkspaceOverrideSession(input);
+  const res = evaluateSessionStart(input);
   if (!res.shouldInject || !res.text) {
     process.stdout.write("{}\n");
     return;

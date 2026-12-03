@@ -1,0 +1,253 @@
+// Soul.md Studio · 温感手记 & 回哺收件箱模块
+(function () {
+  function el(tag, attrs = {}, text = "") {
+    const node = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      if (k === "class") node.className = v;
+      else if (k === "style") node.style.cssText = v;
+      else if (k.startsWith("on") && typeof v === "function") node.addEventListener(k.slice(2), v);
+      else node.setAttribute(k, String(v));
+    }
+    if (text) node.textContent = text;
+    return node;
+  }
+
+  function getSelectedJournalCard() {
+    const sel = document.getElementById("jrn-card");
+    return (sel && sel.value) || (window.state && window.state.defaultCard) || "";
+  }
+
+  function renderJournalSelectors() {
+    const sel = document.getElementById("jrn-card");
+    if (!sel || !window.state || !Array.isArray(window.state.cards)) return;
+    const prev = sel.value;
+    sel.innerHTML = "";
+    for (const c of window.state.cards) {
+      const opt = document.createElement("option");
+      opt.value = c.name;
+      opt.textContent = c.isDefault ? `${c.name} (默认)` : c.name;
+      sel.appendChild(opt);
+    }
+    if (prev && window.state.cards.some((c) => c.name === prev)) sel.value = prev;
+    else if (window.state.defaultCard) sel.value = window.state.defaultCard;
+
+    const jcfg = window.state.journal || {};
+    const chkInject = document.getElementById("jrn-chk-inject");
+    if (chkInject) chkInject.checked = jcfg.injectOnSessionStart !== false;
+    const inpBudget = document.getElementById("jrn-max-chars");
+    if (inpBudget) inpBudget.value = String(jcfg.injectMaxChars || 600);
+    const inpPool = document.getElementById("jrn-pool-path");
+    if (inpPool && document.activeElement !== inpPool) {
+      inpPool.value = jcfg.warmthPoolPath || "";
+    }
+  }
+
+  async function saveJournalSettings() {
+    try {
+      const injectOnSessionStart = Boolean(document.getElementById("jrn-chk-inject")?.checked);
+      const injectMaxChars = Number(document.getElementById("jrn-max-chars")?.value) || 600;
+      const warmthPoolPath = String(document.getElementById("jrn-pool-path")?.value || "").trim();
+      const updated = await window.api("/api/journal/settings", {
+        method: "POST",
+        body: JSON.stringify({ injectOnSessionStart, injectMaxChars, warmthPoolPath })
+      });
+      if (window.state) window.state.journal = updated;
+      window.toast("温感手记配置已保存");
+      await loadWarmthPool();
+    } catch (err) {
+      window.toast("保存配置失败：" + err.message, true);
+    }
+  }
+
+  async function loadJournal() {
+    renderJournalSelectors();
+    const card = getSelectedJournalCard();
+    const month = document.getElementById("jrn-month")?.value || "";
+    const pinnedOnly = document.getElementById("jrn-pinned-only")?.checked ? "1" : "0";
+    const qs = new URLSearchParams({ card, month, pinnedOnly, limit: "60" });
+    try {
+      const data = await window.api("/api/journal/list?" + qs.toString());
+      const monthSel = document.getElementById("jrn-month");
+      if (monthSel) {
+        const cur = monthSel.value;
+        monthSel.innerHTML = "";
+        monthSel.appendChild(el("option", { value: "" }, `全部月份 (${data.total || 0})`));
+        for (const m of data.months || []) {
+          monthSel.appendChild(el("option", { value: m }, m));
+        }
+        if (cur && (data.months || []).includes(cur)) monthSel.value = cur;
+      }
+      renderJournalEntries(data.entries || [], card);
+    } catch (err) {
+      window.toast("加载手记失败：" + err.message, true);
+    }
+  }
+
+  function renderJournalEntries(entries, card) {
+    const box = document.getElementById("jrn-list");
+    if (!box) return;
+    box.innerHTML = "";
+    if (!entries.length) {
+      box.appendChild(el("div", { class: "meta" }, "还没有相处手记~ 写下第一条和重要约定，或从下方候选池回哺进来吧。"));
+      return;
+    }
+    for (const item of entries) {
+      const cardEl = el("div", {
+        class: "card",
+        style: "padding:10px 12px;margin-bottom:8px;" + (item.pinned ? "border-color:var(--accent);" : "")
+      });
+      const head = el("div", { class: "row between", style: "margin-bottom:6px;gap:8px;flex-wrap:wrap;" });
+      const left = el("div", { class: "row", style: "gap:6px;flex-wrap:wrap;" });
+      left.appendChild(el("span", { class: "meta", style: "font-weight:600;" }, item.ts));
+      if (item.pinned) left.appendChild(el("span", { class: "badge ok" }, "★ 星标约定"));
+      for (const t of item.tags || []) {
+        left.appendChild(el("span", { class: "badge" }, `#${t}`));
+      }
+
+      const actions = el("div", { class: "row", style: "gap:6px;" });
+      actions.appendChild(el("button", {
+        onclick: async () => {
+          await window.api("/api/journal/pin", {
+            method: "POST",
+            body: JSON.stringify({ id: item.id, pinned: !item.pinned, card })
+          });
+          window.toast(item.pinned ? "已取消星标" : "已星标置顶（新会话优先唤醒）");
+          await loadJournal();
+        }
+      }, item.pinned ? "取消星标" : "★ 星标"));
+      actions.appendChild(el("button", {
+        onclick: async () => {
+          await window.api("/api/journal/promote-core", {
+            method: "POST",
+            body: JSON.stringify({ content: item.content, heading: "手记晋升", card })
+          });
+          window.toast("已晋升写入 core.md");
+        }
+      }, "📌 晋升 core"));
+      actions.appendChild(el("button", {
+        onclick: async () => {
+          try {
+            const res = await window.api("/api/journal/sync-lanxi", {
+              method: "POST",
+              body: JSON.stringify({ content: item.content, tags: item.tags, card })
+            });
+            window.toast("已同步至蓝汐 self 层：" + (res.id || ""));
+          } catch (err) {
+            window.toast("同步蓝汐失败：" + err.message, true);
+          }
+        }
+      }, "🌊 同步蓝汐"));
+      actions.appendChild(el("button", {
+        onclick: async () => {
+          await window.api("/api/journal/delete", {
+            method: "POST",
+            body: JSON.stringify({ id: item.id, card })
+          });
+          window.toast("已删除该条手记");
+          await loadJournal();
+        }
+      }, "删除"));
+
+      head.appendChild(left);
+      head.appendChild(actions);
+      cardEl.appendChild(head);
+      cardEl.appendChild(el("div", { style: "white-space:pre-wrap;line-height:1.55;font-size:13px;" }, item.content));
+      box.appendChild(cardEl);
+    }
+  }
+
+  async function submitJournalEntry() {
+    const ta = document.getElementById("jrn-input");
+    const tagsInp = document.getElementById("jrn-tags");
+    const pinChk = document.getElementById("jrn-new-pin");
+    const content = String(ta?.value || "").trim();
+    if (!content) {
+      window.toast("先写点什么再保存吧~", true);
+      return;
+    }
+    const card = getSelectedJournalCard();
+    try {
+      await window.api("/api/journal/append", {
+        method: "POST",
+        body: JSON.stringify({
+          content,
+          tags: String(tagsInp?.value || ""),
+          pinned: Boolean(pinChk?.checked),
+          card
+        })
+      });
+      if (ta) ta.value = "";
+      if (tagsInp) tagsInp.value = "";
+      if (pinChk) pinChk.checked = false;
+      window.toast("已写入温感手记 ✨");
+      await loadJournal();
+    } catch (err) {
+      window.toast("写入失败：" + err.message, true);
+    }
+  }
+
+  async function loadWarmthPool() {
+    const box = document.getElementById("jrn-pool-list");
+    const meta = document.getElementById("jrn-pool-meta");
+    if (!box) return;
+    const q = String(document.getElementById("jrn-pool-q")?.value || "").trim();
+    try {
+      const data = await window.api("/api/journal/pool?" + new URLSearchParams({ q, limit: "15" }).toString());
+      box.innerHTML = "";
+      if (!data.configured) {
+        if (meta) meta.textContent = "未配置本地 JSONL 候选池（可选，留空零依赖）";
+        box.appendChild(el("div", { class: "meta" }, "如需从本地高质量对话池回哺，可在上方填入 JSONL 路径（例如 D:\\AI\\azure-pivot\\reference-pool.jsonl）并保存配置。"));
+        return;
+      }
+      if (!data.exists) {
+        if (meta) meta.textContent = "候选池文件不存在：" + data.path;
+        box.appendChild(el("div", { class: "meta" }, "未找到指定 JSONL 文件，请确认路径是否正确。"));
+        return;
+      }
+      if (meta) meta.textContent = `已加载 ${data.total} 条近期片段 · ${data.path}`;
+      if (!data.items.length) {
+        box.appendChild(el("div", { class: "meta" }, "当前筛选条件下没有可展示的片段。"));
+        return;
+      }
+      const card = getSelectedJournalCard();
+      for (const item of data.items) {
+        const row = el("div", { class: "card", style: "padding:10px 12px;margin-bottom:8px;" });
+        const head = el("div", { class: "row between", style: "margin-bottom:6px;gap:8px;flex-wrap:wrap;" });
+        head.appendChild(el("span", { class: "meta" }, `${item.ts ? item.ts.slice(0, 19).replace("T", " ") : ""} · ${item.session || ""}`));
+        const btns = el("div", { class: "row", style: "gap:6px;" });
+        btns.appendChild(el("button", {
+          class: "primary",
+          onclick: async () => {
+            await window.api("/api/journal/append", {
+              method: "POST",
+              body: JSON.stringify({ content: item.text, tags: ["回哺"], source: "pool", card })
+            });
+            window.toast("已收入温感手记 ✨");
+            await loadJournal();
+          }
+        }, "✨ 收入手记"));
+        btns.appendChild(el("button", {
+          onclick: async () => {
+            await window.api("/api/journal/promote-core", {
+              method: "POST",
+              body: JSON.stringify({ content: item.text, heading: "候选池晋升", card })
+            });
+            window.toast("已晋升写入 core.md");
+          }
+        }, "📌 晋升 core"));
+        head.appendChild(btns);
+        row.appendChild(head);
+        row.appendChild(el("div", { style: "white-space:pre-wrap;line-height:1.5;font-size:12.5px;opacity:0.92;" }, item.preview));
+        box.appendChild(row);
+      }
+    } catch (err) {
+      window.toast("读取候选池失败：" + err.message, true);
+    }
+  }
+
+  window.renderJournalSelectors = renderJournalSelectors;
+  window.saveJournalSettings = saveJournalSettings;
+  window.loadJournal = loadJournal;
+  window.submitJournalEntry = submitJournalEntry;
+  window.loadWarmthPool = loadWarmthPool;
+})();
