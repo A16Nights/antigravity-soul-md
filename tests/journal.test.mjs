@@ -272,7 +272,7 @@ test("autonomousMode injects SessionStart directive, protects pinned entries, an
     assert.equal(restored.restored, true);
     assert.equal(store.journalList().total, 1);
 
-    // memoryRewrite 自动备份旧版并可从回收站恢复
+    // memoryRewrite 自动备份旧版并可从回收站恢复；恢复旧版前也会自动留存当前版底稿支持二次反悔
     store.memoryAppend({ topic: "core", content: "初始核心记忆内容" });
     store.memoryRewrite({ topic: "core", content: "# 核心记忆\n\n精简后的新内容" });
     const trash2 = store.trashList();
@@ -280,7 +280,73 @@ test("autonomousMode injects SessionStart directive, protects pinned entries, an
     store.trashRestore({ fileName: trash2.items[0].fileName });
     const coreAfter = store.memoryRead({ topic: "core" });
     assert.match(coreAfter.content, /初始核心记忆内容/);
+    const trash3 = store.trashList();
+    assert.equal(trash3.total, 1, "restoring core.md must snapshot overwritten latest version for undo");
+    assert.match(trash3.items[0].preview, /精简后的新内容/);
   } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test("regression: MCP stdio blocks force-deleting pinned entries and blocks delete in append_only mode", async () => {
+  const { tmpRoot, dataDir, pluginDir, store } = createTempStore();
+  const pinned = store.journalAppend({ content: "星标保护测试条目", pinned: true });
+  const normal = store.journalAppend({ content: "普通手记测试条目", pinned: false });
+  store.updateJournalSettings({ autonomousMode: "full" });
+
+  const mcpPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "mcp-server.mjs");
+  const child = spawn(process.execPath, [mcpPath], {
+    env: {
+      ...process.env,
+      SOUL_MD_DATA_DIR: dataDir,
+      SOUL_MD_PLUGIN_DIR: pluginDir
+    },
+    stdio: ["pipe", "pipe", "pipe"]
+  });
+
+  const callRpc = (id, method, params) =>
+    new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error(`RPC timeout: ${method}`)), 5000);
+      let buf = "";
+      const onData = (chunk) => {
+        buf += chunk.toString("utf8");
+        const lines = buf.split(/\r?\n/);
+        buf = lines.pop() || "";
+        for (const line of lines) {
+          if (!line.trim()) continue;
+          const msg = JSON.parse(line);
+          if (msg.id === id) {
+            clearTimeout(timer);
+            child.stdout.off("data", onData);
+            resolve(msg);
+          }
+        }
+      };
+      child.stdout.on("data", onData);
+      child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
+    });
+
+  try {
+    // 1) 尝试通过 MCP 传 force: true 删除星标条目，必须被服务端硬拦截
+    const delPinned = await callRpc(1, "tools/call", {
+      name: "memory_journal",
+      arguments: { action: "delete", id: pinned.entry.id, force: true }
+    });
+    assert.equal(delPinned.result.isError, true);
+    assert.match(delPinned.result.content[0].text, /星标保护/);
+    assert.equal(store.journalList().entries.some((e) => e.id === pinned.entry.id), true);
+
+    // 2) 切换为 append_only 模式后，MCP 禁止删除普通手记
+    store.updateJournalSettings({ autonomousMode: "append_only" });
+    const delNormal = await callRpc(2, "tools/call", {
+      name: "memory_journal",
+      arguments: { action: "delete", id: normal.entry.id }
+    });
+    assert.equal(delNormal.result.isError, true);
+    assert.match(delNormal.result.content[0].text, /只增不删/);
+    assert.equal(store.journalList().entries.some((e) => e.id === normal.entry.id), true);
+  } finally {
+    child.kill();
     fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });

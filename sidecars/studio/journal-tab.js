@@ -67,8 +67,9 @@
   async function loadJournal() {
     renderJournalSelectors();
     const card = getSelectedJournalCard();
+    const cardChanged = Boolean(lastJournalCard && card !== lastJournalCard);
     const monthSel = document.getElementById("jrn-month");
-    if (lastJournalCard && card !== lastJournalCard && monthSel) {
+    if (cardChanged && monthSel) {
       monthSel.value = "";
     }
     lastJournalCard = card;
@@ -94,6 +95,9 @@
         box.appendChild(el("div", { class: "meta" }, "加载手记失败：" + err.message));
       }
       window.toast("加载手记失败：" + err.message, true);
+    }
+    if (cardChanged) {
+      await loadJournalTrash();
     }
   }
 
@@ -161,15 +165,24 @@
       }, "🌊 同步蓝汐"));
       actions.appendChild(el("button", {
         onclick: async () => {
-          const ok = typeof window.azureConfirm === "function"
-            ? await window.azureConfirm({
-                title: "删除手记",
-                message: "确认删除这条相处手记吗？",
-                note: "删除后无法撤销。",
-                okText: "确认删除",
+          const confirmOpts = item.pinned
+            ? {
+                title: "删除 ★ 星标保护约定",
+                message: "这是 ★ 星标保护约定，确认移入安全回收站吗？",
+                note: "移入回收站后仍可随时一键恢复。",
+                okText: "确认移入回收站",
                 danger: true
-              })
-            : window.confirm("确认删除这条相处手记吗？");
+              }
+            : {
+                title: "移入手记回收站",
+                message: "确认将这条相处手记移入安全回收站吗？",
+                note: "移入回收站后可随时一键恢复。",
+                okText: "确认移入回收站",
+                danger: true
+              };
+          const ok = typeof window.azureConfirm === "function"
+            ? await window.azureConfirm(confirmOpts)
+            : window.confirm(confirmOpts.message);
           if (!ok) return;
           try {
             await window.api("/api/journal/delete", {
@@ -246,7 +259,6 @@
         box.appendChild(el("div", { class: "meta" }, "当前筛选条件下没有可展示的片段。"));
         return;
       }
-      const card = getSelectedJournalCard();
       for (const item of data.items) {
         const row = el("div", { class: "card", style: "padding:10px 12px;margin-bottom:8px;" });
         const head = el("div", { class: "row between", style: "margin-bottom:6px;gap:8px;flex-wrap:wrap;" });
@@ -256,9 +268,10 @@
           class: "primary",
           onclick: async () => {
             try {
+              const activeCard = getSelectedJournalCard();
               await window.api("/api/journal/append", {
                 method: "POST",
-                body: JSON.stringify({ content: item.text, tags: ["回哺"], source: "pool", card })
+                body: JSON.stringify({ content: item.text, tags: ["回哺"], source: "pool", card: activeCard })
               });
               window.toast("已收入温感手记 ✨");
               await loadJournal();
@@ -270,9 +283,10 @@
         btns.appendChild(el("button", {
           onclick: async () => {
             try {
+              const activeCard = getSelectedJournalCard();
               await window.api("/api/journal/promote-core", {
                 method: "POST",
-                body: JSON.stringify({ content: item.text, heading: "候选池晋升", card })
+                body: JSON.stringify({ content: item.text, heading: "候选池晋升", card: activeCard })
               });
               window.toast("已晋升写入 core.md");
             } catch (err) {

@@ -131,8 +131,7 @@ const TOOLS = [
         action: { type: "string", enum: ["append", "list", "pin", "delete"], description: "操作类型：append 追加、list 列出、pin 切换置顶、delete 删除" },
         content: { type: "string", description: "action=append 时的手记正文（建议 1~4 句自然带温度的记录）" },
         tags: { type: "array", items: { type: "string" }, description: "可选标签数组，例如 ['夜话', '约定']" },
-        pinned: { type: "boolean", description: "可选：是否星标置顶（新会话开场优先唤醒，且受删除保护）" },
-        force: { type: "boolean", description: "可选：action=delete 时强制删除已星标条目（默认 false 受保护）" },
+        pinned: { type: "boolean", description: "可选：是否星标置顶（新会话开场优先唤醒，且受系统删除保护）" },
         id: { type: "string", description: "action=pin 或 delete 时的手记 ID" },
         month: { type: "string", description: "action=list 时按月份筛选（YYYY-MM）" },
         limit: { type: "number", description: "action=list 时最多返回条数" },
@@ -192,8 +191,13 @@ function dispatchTool(name, args = {}) {
           return store.journalAppend(args);
         case "pin":
           return store.journalTogglePin(args);
-        case "delete":
-          return store.journalDelete(args);
+        case "delete": {
+          const jcfg = store.getConfig()?.journal || {};
+          if (jcfg.autonomousMode === "append_only") {
+            throw new Error("当前为「自主记录（只增不删）」模式，禁止通过 MCP 删除手记");
+          }
+          return store.journalDelete({ ...args, force: false });
+        }
         default:
           throw new Error(`Unsupported memory_journal action: ${args.action}`);
       }
