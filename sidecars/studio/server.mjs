@@ -297,8 +297,11 @@ const server = http.createServer(async (req, res) => {
         const scope = url.searchParams.get("scope") || undefined;
         const month = url.searchParams.get("month") || "";
         const pinnedOnly = url.searchParams.get("pinnedOnly") === "1";
+        const tagsRaw = url.searchParams.get("tags") || "";
+        const tags = tagsRaw ? tagsRaw.split(",").map((t) => t.trim()).filter(Boolean) : [];
+        const tagMode = url.searchParams.get("tagMode") === "any" ? "any" : "all";
         const limit = Number(url.searchParams.get("limit")) || 50;
-        sendJson(res, 200, store.journalList({ card, scope, month, limit, pinnedOnly }));
+        sendJson(res, 200, store.journalList({ card, scope, month, limit, pinnedOnly, tags, tagMode }));
         return;
       }
       if (req.method === "POST" && pathname === "/api/journal/append") {

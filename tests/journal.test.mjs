@@ -41,6 +41,17 @@ test("journal append, list, pin, delete & warmth wakeup budget", () => {
     assert.equal(listed.total, 2);
     assert.equal(listed.pinnedCount, 1);
     assert.equal(listed.entries[0].id, a.entry.id);
+    assert.ok(listed.availableTags.some((x) => x.tag === "约定" && x.count === 1));
+    assert.ok(listed.availableTags.some((x) => x.tag === "里程碑" && x.count === 1));
+
+    // 多选标签筛选：AND（全部匹配）与 OR（任一匹配）
+    const andFiltered = store.journalList({ tags: ["约定", "夜话"], tagMode: "all" });
+    assert.equal(andFiltered.total, 1);
+    assert.equal(andFiltered.entries[0].id, a.entry.id);
+    const andEmpty = store.journalList({ tags: ["约定", "里程碑"], tagMode: "all" });
+    assert.equal(andEmpty.total, 0);
+    const orFiltered = store.journalList({ tags: ["约定", "里程碑"], tagMode: "any" });
+    assert.equal(orFiltered.total, 2);
 
     const wakeup = store.buildWarmthWakeupSection("小仓唯");
     assert.match(wakeup, /\[Soul\.md · 温感手记唤醒 · 小仓唯\]/);

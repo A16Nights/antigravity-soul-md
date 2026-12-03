@@ -68,19 +68,112 @@
   }
 
   let lastJournalCard = "";
+  const selectedJournalTags = new Set();
+  const selectedNewEntryTags = new Set();
+  let lastAvailableTags = [];
+  let journalTagMode = "all"; // "all" | "any"
+
+  function renderNewEntryTagBar(availableTags = lastAvailableTags) {
+    lastAvailableTags = availableTags;
+    const bar = document.getElementById("jrn-new-tag-bar");
+    if (!bar) return;
+    bar.innerHTML = "";
+    const validSet = new Set(availableTags.map((x) => x.tag));
+    for (const t of [...selectedNewEntryTags]) {
+      if (!validSet.has(t)) selectedNewEntryTags.delete(t);
+    }
+    if (!availableTags.length) return;
+    bar.appendChild(el("span", { class: "meta", style: "font-size:11.5px;" }, "快选已有标签："));
+    for (const { tag } of availableTags) {
+      const active = selectedNewEntryTags.has(tag);
+      bar.appendChild(el("button", {
+        class: active ? "primary" : "",
+        style: "padding:2px 9px;border-radius:999px;font-size:11.5px;",
+        title: active ? "点击取消绑定该标签" : "点击直接绑定到新手记",
+        onclick: () => {
+          if (selectedNewEntryTags.has(tag)) selectedNewEntryTags.delete(tag);
+          else selectedNewEntryTags.add(tag);
+          renderNewEntryTagBar(lastAvailableTags);
+        }
+      }, active ? `✓ #${tag}` : `+ #${tag}`));
+    }
+  }
+
+  function renderJournalTagBar(availableTags = []) {
+    const bar = document.getElementById("jrn-tag-bar");
+    const summary = document.getElementById("jrn-filter-summary");
+    if (!bar) return;
+    bar.innerHTML = "";
+
+    const validSet = new Set(availableTags.map((x) => x.tag));
+    for (const t of [...selectedJournalTags]) {
+      if (!validSet.has(t)) selectedJournalTags.delete(t);
+    }
+
+    if (!availableTags.length) {
+      if (summary) summary.textContent = "";
+      bar.appendChild(el("span", { class: "meta" }, "暂无标签（写入手记时添加标签后，此处会自动生成可多选的标签胶囊）"));
+      return;
+    }
+
+    for (const { tag, count } of availableTags) {
+      const active = selectedJournalTags.has(tag);
+      bar.appendChild(el("button", {
+        class: active ? "primary" : "",
+        style: "padding:3px 10px;border-radius:999px;font-size:12px;",
+        title: active ? "点击取消筛选该标签" : "点击加入多选筛选",
+        onclick: async () => {
+          if (selectedJournalTags.has(tag)) selectedJournalTags.delete(tag);
+          else selectedJournalTags.add(tag);
+          await loadJournal();
+        }
+      }, `#${tag} (${count})`));
+    }
+
+    if (selectedJournalTags.size > 0) {
+      if (selectedJournalTags.size > 1) {
+        bar.appendChild(el("button", {
+          style: "padding:3px 9px;border-radius:999px;font-size:11.5px;margin-left:4px;",
+          title: "切换多标签筛选逻辑：全部匹配(AND) 或 任一匹配(OR)",
+          onclick: async () => {
+            journalTagMode = journalTagMode === "all" ? "any" : "all";
+            await loadJournal();
+          }
+        }, journalTagMode === "all" ? "逻辑：全部匹配" : "逻辑：任一匹配"));
+      }
+      bar.appendChild(el("button", {
+        style: "padding:3px 9px;border-radius:999px;font-size:11.5px;",
+        onclick: async () => {
+          selectedJournalTags.clear();
+          await loadJournal();
+        }
+      }, "✕ 清除标签"));
+      if (summary) {
+        summary.textContent = `已选 ${selectedJournalTags.size} 个标签（${journalTagMode === "all" ? "同时包含" : "任一包含"}）`;
+      }
+    } else if (summary) {
+      summary.textContent = `共 ${availableTags.length} 个标签，可点击多选筛选`;
+    }
+  }
 
   async function loadJournal() {
     renderJournalSelectors();
     const card = getSelectedJournalCard();
     const cardChanged = Boolean(lastJournalCard && card !== lastJournalCard);
     const monthSel = document.getElementById("jrn-month");
-    if (cardChanged && monthSel) {
-      monthSel.value = "";
+    if (cardChanged) {
+      if (monthSel) monthSel.value = "";
+      selectedJournalTags.clear();
+      selectedNewEntryTags.clear();
     }
     lastJournalCard = card;
     const month = monthSel?.value || "";
     const pinnedOnly = document.getElementById("jrn-pinned-only")?.checked ? "1" : "0";
     const qs = new URLSearchParams({ card, month, pinnedOnly, limit: "60" });
+    if (selectedJournalTags.size > 0) {
+      qs.set("tags", [...selectedJournalTags].join(","));
+      qs.set("tagMode", journalTagMode);
+    }
     try {
       const data = await window.api("/api/journal/list?" + qs.toString());
       if (monthSel) {
@@ -92,6 +185,8 @@
         }
         if (cur && (data.months || []).includes(cur)) monthSel.value = cur;
       }
+      renderJournalTagBar(data.availableTags || []);
+      renderNewEntryTagBar(data.availableTags || []);
       renderJournalEntries(data.entries || [], card);
     } catch (err) {
       const box = document.getElementById("jrn-list");
@@ -124,7 +219,17 @@
       left.appendChild(el("span", { class: "meta", style: "font-weight:600;" }, item.ts));
       if (item.pinned) left.appendChild(el("span", { class: "badge ok" }, "★ 星标约定"));
       for (const t of item.tags || []) {
-        left.appendChild(el("span", { class: "badge" }, `#${t}`));
+        const active = selectedJournalTags.has(t);
+        left.appendChild(el("button", {
+          class: active ? "primary" : "",
+          style: "padding:1px 8px;border-radius:999px;font-size:11px;line-height:1.4;",
+          title: active ? "点击取消该标签筛选" : "点击按此标签筛选",
+          onclick: async () => {
+            if (selectedJournalTags.has(t)) selectedJournalTags.delete(t);
+            else selectedJournalTags.add(t);
+            await loadJournal();
+          }
+        }, `#${t}`));
       }
 
       const actions = el("div", { class: "row", style: "gap:6px;" });
@@ -221,12 +326,14 @@
       return;
     }
     const card = getSelectedJournalCard();
+    const typedTags = String(tagsInp?.value || "").split(/[\s,，#]+/).map((s) => s.trim()).filter(Boolean);
+    const mergedTags = [...new Set([...selectedNewEntryTags, ...typedTags])];
     try {
       await window.api("/api/journal/append", {
         method: "POST",
         body: JSON.stringify({
           content,
-          tags: String(tagsInp?.value || ""),
+          tags: mergedTags,
           pinned: Boolean(pinChk?.checked),
           card
         })
@@ -234,6 +341,7 @@
       if (ta) ta.value = "";
       if (tagsInp) tagsInp.value = "";
       if (pinChk) pinChk.checked = false;
+      selectedNewEntryTags.clear();
       window.toast("已写入温感手记 ✨");
       await loadJournal();
     } catch (err) {

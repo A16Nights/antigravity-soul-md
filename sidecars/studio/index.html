@@ -397,14 +397,19 @@
           </label>
         </div>
         <textarea id="jrn-input" style="min-height:84px;" placeholder="记下今天的夜话、重要约定或想留给下次见面的温度..."></textarea>
+        <div id="jrn-new-tag-bar" class="row" style="margin-top:8px;gap:6px;flex-wrap:wrap;align-items:center;"></div>
         <div class="row" style="margin-top:8px;gap:8px;">
-          <input id="jrn-tags" placeholder="标签（空格或逗号分隔，如：夜话 约定）" style="flex:1;" />
+          <input id="jrn-tags" placeholder="补充新标签（空格或逗号分隔，可与上方快选胶囊叠加）" style="flex:1;" />
           <button class="primary" onclick="submitJournalEntry()">写入手记</button>
         </div>
       </div>
 
       <div class="card">
-        <strong style="display:block;margin-bottom:8px;">手记时间线</strong>
+        <div class="row between" style="margin-bottom:8px;flex-wrap:wrap;gap:8px;">
+          <strong>手记时间线</strong>
+          <span id="jrn-filter-summary" class="meta"></span>
+        </div>
+        <div id="jrn-tag-bar" class="row" style="margin-bottom:10px;gap:6px;flex-wrap:wrap;align-items:center;"></div>
         <div id="jrn-list" class="card-list"></div>
       </div>
 
