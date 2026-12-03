@@ -49,7 +49,8 @@ export function markWsOverrideInjected(conversationId, fingerprint, statePath = 
   let tmp = "";
   try {
     const state = loadWsOverrideState(statePath);
-    state[cid] = { fp: String(fingerprint || ""), at: Date.now() };
+    const prev = state[cid] && typeof state[cid] === "object" ? state[cid] : {};
+    state[cid] = { ...prev, fp: String(fingerprint || ""), at: Date.now() };
     let payload = state;
     const entries = Object.entries(state);
     if (entries.length > MAX_TRACKED_CONVERSATIONS) {

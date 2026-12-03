@@ -159,7 +159,13 @@
       actions.appendChild(el("button", {
         onclick: async () => {
           const ok = typeof window.azureConfirm === "function"
-            ? await window.azureConfirm("确认删除这条相处手记吗？删除后无法撤销。", { title: "删除手记", danger: true })
+            ? await window.azureConfirm({
+                title: "删除手记",
+                message: "确认删除这条相处手记吗？",
+                note: "删除后无法撤销。",
+                okText: "确认删除",
+                danger: true
+              })
             : window.confirm("确认删除这条相处手记吗？");
           if (!ok) return;
           try {
