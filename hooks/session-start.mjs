@@ -87,12 +87,47 @@ export function evaluateWorkspaceOverrideSession(input = {}, { store, statePath 
   return { shouldInject: true, binding, fp, text };
 }
 
+export function markWarmthInjected(conversationId, warmthFp, statePath = OVERRIDE_STATE_PATH) {
+  const cid = String(conversationId || "").trim();
+  if (!cid) return;
+  let tmp = "";
+  try {
+    const state = loadWsOverrideState(statePath);
+    const prev = state[cid] && typeof state[cid] === "object" ? state[cid] : {};
+    state[cid] = { ...prev, warmthFp: String(warmthFp || ""), at: Date.now() };
+    let payload = state;
+    const entries = Object.entries(state);
+    if (entries.length > MAX_TRACKED_CONVERSATIONS) {
+      entries.sort((a, b) => (Number(b[1]?.at) || 0) - (Number(a[1]?.at) || 0));
+      payload = {};
+      for (const [k, v] of entries.slice(0, MAX_TRACKED_CONVERSATIONS)) payload[k] = v;
+    }
+    fs.mkdirSync(path.dirname(statePath), { recursive: true });
+    tmp = `${statePath}.${process.pid}.${Date.now()}.${crypto.randomBytes(2).toString("hex")}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(payload, null, 2) + "\n", "utf8");
+    fs.renameSync(tmp, statePath);
+  } catch {
+    try { if (tmp && fs.existsSync(tmp)) fs.unlinkSync(tmp); } catch {}
+  }
+}
+
 export function evaluateSessionStart(input = {}, { store, statePath = OVERRIDE_STATE_PATH } = {}) {
   const s = store || new SoulStore();
   const cfg = s.getConfig();
   const wsRes = evaluateWorkspaceOverrideSession(input, { store: s, statePath });
   const activeCard = wsRes.binding?.matched ? wsRes.binding.card : cfg.defaultCard;
-  const warmthText = s.buildWarmthWakeupSection(activeCard, cfg);
+  let warmthText = s.buildWarmthWakeupSection(activeCard, cfg);
+
+  const cid = String(input.conversationId || input.conversation_id || "").trim();
+  if (warmthText && cid) {
+    const wfp = sha16(`${activeCard || ""}|${warmthText}`);
+    const state = loadWsOverrideState(statePath);
+    if (state[cid] && state[cid].warmthFp === wfp) {
+      warmthText = "";
+    } else {
+      markWarmthInjected(cid, wfp, statePath);
+    }
+  }
 
   const parts = [];
   if (wsRes.shouldInject && wsRes.text) parts.push(wsRes.text);

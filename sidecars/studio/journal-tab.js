@@ -59,15 +59,21 @@
     }
   }
 
+  let lastJournalCard = "";
+
   async function loadJournal() {
     renderJournalSelectors();
     const card = getSelectedJournalCard();
-    const month = document.getElementById("jrn-month")?.value || "";
+    const monthSel = document.getElementById("jrn-month");
+    if (lastJournalCard && card !== lastJournalCard && monthSel) {
+      monthSel.value = "";
+    }
+    lastJournalCard = card;
+    const month = monthSel?.value || "";
     const pinnedOnly = document.getElementById("jrn-pinned-only")?.checked ? "1" : "0";
     const qs = new URLSearchParams({ card, month, pinnedOnly, limit: "60" });
     try {
       const data = await window.api("/api/journal/list?" + qs.toString());
-      const monthSel = document.getElementById("jrn-month");
       if (monthSel) {
         const cur = monthSel.value;
         monthSel.innerHTML = "";
@@ -79,6 +85,11 @@
       }
       renderJournalEntries(data.entries || [], card);
     } catch (err) {
+      const box = document.getElementById("jrn-list");
+      if (box) {
+        box.innerHTML = "";
+        box.appendChild(el("div", { class: "meta" }, "加载手记失败：" + err.message));
+      }
       window.toast("加载手记失败：" + err.message, true);
     }
   }
@@ -107,21 +118,29 @@
       const actions = el("div", { class: "row", style: "gap:6px;" });
       actions.appendChild(el("button", {
         onclick: async () => {
-          await window.api("/api/journal/pin", {
-            method: "POST",
-            body: JSON.stringify({ id: item.id, pinned: !item.pinned, card })
-          });
-          window.toast(item.pinned ? "已取消星标" : "已星标置顶（新会话优先唤醒）");
-          await loadJournal();
+          try {
+            await window.api("/api/journal/pin", {
+              method: "POST",
+              body: JSON.stringify({ id: item.id, pinned: !item.pinned, card })
+            });
+            window.toast(item.pinned ? "已取消星标" : "已星标置顶（新会话优先唤醒）");
+            await loadJournal();
+          } catch (err) {
+            window.toast("切换星标失败：" + err.message, true);
+          }
         }
       }, item.pinned ? "取消星标" : "★ 星标"));
       actions.appendChild(el("button", {
         onclick: async () => {
-          await window.api("/api/journal/promote-core", {
-            method: "POST",
-            body: JSON.stringify({ content: item.content, heading: "手记晋升", card })
-          });
-          window.toast("已晋升写入 core.md");
+          try {
+            await window.api("/api/journal/promote-core", {
+              method: "POST",
+              body: JSON.stringify({ content: item.content, heading: "手记晋升", card })
+            });
+            window.toast("已晋升写入 core.md");
+          } catch (err) {
+            window.toast("晋升 core.md 失败：" + err.message, true);
+          }
         }
       }, "📌 晋升 core"));
       actions.appendChild(el("button", {
@@ -139,12 +158,20 @@
       }, "🌊 同步蓝汐"));
       actions.appendChild(el("button", {
         onclick: async () => {
-          await window.api("/api/journal/delete", {
-            method: "POST",
-            body: JSON.stringify({ id: item.id, card })
-          });
-          window.toast("已删除该条手记");
-          await loadJournal();
+          const ok = typeof window.azureConfirm === "function"
+            ? await window.azureConfirm("确认删除这条相处手记吗？删除后无法撤销。", { title: "删除手记", danger: true })
+            : window.confirm("确认删除这条相处手记吗？");
+          if (!ok) return;
+          try {
+            await window.api("/api/journal/delete", {
+              method: "POST",
+              body: JSON.stringify({ id: item.id, card })
+            });
+            window.toast("已删除该条手记");
+            await loadJournal();
+          } catch (err) {
+            window.toast("删除手记失败：" + err.message, true);
+          }
         }
       }, "删除"));
 
@@ -218,21 +245,29 @@
         btns.appendChild(el("button", {
           class: "primary",
           onclick: async () => {
-            await window.api("/api/journal/append", {
-              method: "POST",
-              body: JSON.stringify({ content: item.text, tags: ["回哺"], source: "pool", card })
-            });
-            window.toast("已收入温感手记 ✨");
-            await loadJournal();
+            try {
+              await window.api("/api/journal/append", {
+                method: "POST",
+                body: JSON.stringify({ content: item.text, tags: ["回哺"], source: "pool", card })
+              });
+              window.toast("已收入温感手记 ✨");
+              await loadJournal();
+            } catch (err) {
+              window.toast("收入手记失败：" + err.message, true);
+            }
           }
         }, "✨ 收入手记"));
         btns.appendChild(el("button", {
           onclick: async () => {
-            await window.api("/api/journal/promote-core", {
-              method: "POST",
-              body: JSON.stringify({ content: item.text, heading: "候选池晋升", card })
-            });
-            window.toast("已晋升写入 core.md");
+            try {
+              await window.api("/api/journal/promote-core", {
+                method: "POST",
+                body: JSON.stringify({ content: item.text, heading: "候选池晋升", card })
+              });
+              window.toast("已晋升写入 core.md");
+            } catch (err) {
+              window.toast("晋升 core.md 失败：" + err.message, true);
+            }
           }
         }, "📌 晋升 core"));
         head.appendChild(btns);

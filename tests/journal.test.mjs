@@ -5,7 +5,9 @@ import path from "node:path";
 import os from "node:os";
 import { SoulStore } from "../lib/store.mjs";
 import { evaluateSessionStart } from "../hooks/session-start.mjs";
-import { sampleWarmthPool, syncJournalToLanxiSelf } from "../lib/journal.mjs";
+import { buildWarmthContext, sampleWarmthPool, syncJournalToLanxiSelf } from "../lib/journal.mjs";
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
 
 function createTempStore() {
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "soul-md-journal-test-"));
@@ -123,5 +125,125 @@ test("syncJournalToLanxiSelf writes valid markdown node to vault/self", () => {
     assert.match(md, /soul-journal/);
   } finally {
     fs.rmSync(tmpVault, { recursive: true, force: true });
+  }
+});
+
+test("regression: body containing fake ## YYYY-MM-DD HH:mm heading stays single intact entry", () => {
+  const { tmpRoot, store } = createTempStore();
+  try {
+    const content = "第一行说明\n## 2026-12-03 10:00 假标题\n下面还是同一条手记的正文。";
+    store.journalAppend({ content, tags: ["测试"] });
+    const listed = store.journalList();
+    assert.equal(listed.total, 1);
+    assert.equal(listed.entries[0].content, content);
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test("regression: buildWarmthContext respects maxPinned=0 and SessionStart deduplicates same conversationId", () => {
+  const { tmpRoot, dataDir, store } = createTempStore();
+  try {
+    store.journalAppend({ content: "星标条目一", pinned: true });
+    store.journalAppend({ content: "普通近期条目二", pinned: false });
+
+    const { root } = store.resolveMemoryRoot("小仓唯");
+    const ctx = buildWarmthContext(root, { cardName: "小仓唯", maxPinned: 0, maxRecent: 1 });
+    assert.equal(ctx.includes("### 星标约定"), false);
+    assert.match(ctx, /### 近期相处手记/);
+
+    const statePath = path.join(dataDir, "ws-override-state.json");
+    const first = evaluateSessionStart({ conversationId: "dedup-conv" }, { store, statePath });
+    assert.equal(first.warmthInjected, true);
+    const second = evaluateSessionStart({ conversationId: "dedup-conv" }, { store, statePath });
+    assert.equal(second.warmthInjected, false);
+    assert.equal(second.shouldInject, false);
+  } finally {
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
+  }
+});
+
+test("regression: sampleWarmthPool rejects directory safely and syncJournalToLanxiSelf escapes Windows paths & quotes", () => {
+  const tmpVault = fs.mkdtempSync(path.join(os.tmpdir(), "soul-md-yaml-test-"));
+  try {
+    const dirRes = sampleWarmthPool(tmpVault);
+    assert.equal(dirRes.configured, true);
+    assert.equal(dirRes.exists, false);
+    assert.equal(dirRes.isFile, false);
+    assert.equal(dirRes.items.length, 0);
+
+    const res = syncJournalToLanxiSelf({
+      content: 'D:\\AI\\test\\ 路径与 "引号" 内容测试',
+      card: "小仓唯",
+      tags: ['带"引号"标签'],
+      lanxiVaultDir: tmpVault
+    });
+    const md = fs.readFileSync(res.path, "utf8");
+    const titleLine = md.split(/\r?\n/).find((l) => l.startsWith("title: "));
+    const tagsLine = md.split(/\r?\n/).find((l) => l.startsWith("tags: "));
+    assert.ok(titleLine && tagsLine);
+    const parsedTitle = JSON.parse(titleLine.slice("title: ".length));
+    const parsedTags = JSON.parse(tagsLine.slice("tags: ".length));
+    assert.match(parsedTitle, /D:\\AI\\test\\/);
+    assert.ok(parsedTags.includes('带"引号"标签'));
+  } finally {
+    fs.rmSync(tmpVault, { recursive: true, force: true });
+  }
+});
+
+test("regression: Studio POST /api/journal/sync-lanxi ignores untrusted lanxiVaultDir in HTTP body", async () => {
+  const { tmpRoot, dataDir, pluginDir } = createTempStore();
+  const attackerDir = path.join(tmpRoot, "attacker-dir");
+  fs.mkdirSync(attackerDir, { recursive: true });
+  const serverPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "sidecars", "studio", "server.mjs");
+  const token = "test-tok-sync-lanxi";
+  const child = spawn(process.execPath, [serverPath], {
+    env: {
+      ...process.env,
+      USERPROFILE: tmpRoot,
+      HOME: tmpRoot,
+      PORT: "0",
+      ANTIGRAVITY_SIDECAR_UI_TOKEN: token,
+      SOUL_MD_DATA_DIR: dataDir,
+      SOUL_MD_PLUGIN_DIR: pluginDir
+    },
+    stdio: ["ignore", "pipe", "pipe"]
+  });
+
+  try {
+    const port = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("sidecar start timeout")), 5000);
+      let buf = "";
+      child.stdout.on("data", (c) => {
+        buf += c.toString("utf8");
+        const m = buf.match(/http:\/\/127\.0\.0\.1:(\d+)/);
+        if (m) {
+          clearTimeout(timer);
+          resolve(Number(m[1]));
+        }
+      });
+      child.on("exit", (code) => {
+        clearTimeout(timer);
+        reject(new Error(`sidecar exited early: ${code}`));
+      });
+    });
+
+    await fetch(`http://127.0.0.1:${port}/api/journal/sync-lanxi`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Codeium-Sidecar-Token": token
+      },
+      body: JSON.stringify({
+        content: "越权写入探测",
+        card: "小仓唯",
+        lanxiVaultDir: attackerDir
+      })
+    });
+
+    assert.equal(fs.existsSync(path.join(attackerDir, "self")), false, "must never write into caller-supplied lanxiVaultDir");
+  } finally {
+    child.kill();
+    fs.rmSync(tmpRoot, { recursive: true, force: true });
   }
 });

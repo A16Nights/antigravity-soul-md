@@ -328,8 +328,8 @@ const server = http.createServer(async (req, res) => {
         return;
       }
       if (req.method === "POST" && pathname === "/api/journal/sync-lanxi") {
-        const body = await readBody(req);
-        sendJson(res, 200, store.journalSyncToLanxi(body));
+        const { content, tags, title, card } = await readBody(req);
+        sendJson(res, 200, store.journalSyncToLanxi({ content, tags, title, card }));
         return;
       }
       sendJson(res, 404, { error: "API route not found" });
