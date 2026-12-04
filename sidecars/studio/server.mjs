@@ -10,7 +10,7 @@ import http from "node:http";
 import crypto from "node:crypto";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { SoulStore } from "../../lib/store.mjs";
+import { SoulStore, getSoulStorageInfo, migrateSoulStorage, resetSoulStorage } from "../../lib/store.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const HTML_PATH = path.join(__dirname, "index.html");
@@ -166,6 +166,15 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
+  if (req.method === "GET" && pathname === "/storage-card.js") {
+    const jsPath = path.join(__dirname, "storage-card.js");
+    if (fs.existsSync(jsPath)) {
+      res.writeHead(200, { "Content-Type": "application/javascript; charset=utf-8" });
+      res.end(fs.readFileSync(jsPath, "utf8"));
+      return;
+    }
+  }
+
   if (pathname.startsWith("/api/")) {
     if (!checkAuth(req, url)) {
       sendJson(res, 401, { error: "Unauthorized" });
@@ -210,6 +219,34 @@ const server = http.createServer(async (req, res) => {
           ? `http://127.0.0.1:${actualPort}/?token=${encodeURIComponent(TOKEN)}`
           : `http://127.0.0.1:${actualPort}/`;
         sendJson(res, 200, { ...store.listCards(), cardsDir: store.cardsDir, webUrl });
+        return;
+      }
+      if (req.method === "GET" && pathname === "/api/storage") {
+        sendJson(res, 200, { ok: true, ...getSoulStorageInfo() });
+        return;
+      }
+      if (req.method === "POST" && pathname === "/api/storage/migrate") {
+        const body = await readBody(req);
+        const result = await migrateSoulStorage({
+          targetDir: body.targetDir,
+          migrate: body.migrate !== false,
+          storeInstance: store
+        });
+        sendJson(res, 200, result);
+        return;
+      }
+      if (req.method === "POST" && pathname === "/api/storage/reset") {
+        const body = await readBody(req);
+        const result = await resetSoulStorage({
+          migrate: Boolean(body.migrate),
+          storeInstance: store
+        });
+        sendJson(res, 200, result);
+        return;
+      }
+      if (req.method === "POST" && pathname === "/api/storage/open") {
+        const opened = openDirectoryInExplorer(getSoulStorageInfo().currentDir);
+        sendJson(res, 200, { ok: true, path: opened });
         return;
       }
       if (req.method === "POST" && pathname === "/api/cards/open-dir") {

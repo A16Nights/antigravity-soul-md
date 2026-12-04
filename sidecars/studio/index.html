@@ -348,6 +348,8 @@
         </div>
         <textarea id="mem-editor" placeholder="core.md 会自动随人设卡注入，topics/*.md 按需读取..."></textarea>
       </div>
+
+      <div id="azure-storage-card" data-title="人设卡与记忆存储路径" data-on-changed="loadAll"></div>
     </section>
 
     <!-- TAB 4: 温感手记 & 回哺收件箱 -->
@@ -383,7 +385,7 @@
           </label>
         </div>
         <div class="row" style="margin-bottom:8px;gap:8px;">
-          <input id="jrn-pool-path" placeholder="可选：本地 JSONL 候选池路径（例如 D:\AI\azure-pivot\reference-pool.jsonl，留空零依赖）" style="flex:1;" />
+          <input id="jrn-pool-path" placeholder="可选：本地 JSONL 候选池路径（例如 D:\path\to\reference-pool.jsonl，留空零依赖）" style="flex:1;" />
           <button class="primary" onclick="saveJournalSettings()">保存配置</button>
         </div>
       </div>
@@ -1248,6 +1250,7 @@
 })();
 </script>
 <script src="/journal-tab.js"></script>
+<script src="/storage-card.js"></script>
 
 </body>
 </html>
