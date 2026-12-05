@@ -370,7 +370,7 @@
       box.innerHTML = "";
       if (!data.configured) {
         if (meta) meta.textContent = "未配置本地 JSONL 候选池（可选，留空零依赖）";
-        box.appendChild(el("div", { class: "meta" }, "如需从本地高质量对话池回哺，可在上方填入 JSONL 路径（例如 D:\\AI\\azure-pivot\\reference-pool.jsonl）并保存配置。"));
+        box.appendChild(el("div", { class: "meta" }, "如需从本地高质量对话池回哺，可在上方填入 JSONL 路径（例如 D:\\path\\to\\reference-pool.jsonl）即可自动保存。"));
         return;
       }
       if (!data.exists) {

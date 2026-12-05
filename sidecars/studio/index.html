@@ -368,12 +368,12 @@
         </div>
         <div class="row" style="margin-bottom:8px;gap:8px;flex-wrap:wrap;align-items:center;">
           <label style="display:inline-flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;">
-            <input type="checkbox" id="jrn-chk-inject" style="width:auto;margin:0;accent-color:var(--accent);" />
+            <input type="checkbox" id="jrn-chk-inject" onchange="saveJournalSettings()" style="width:auto;margin:0;accent-color:var(--accent);" />
             <span>新会话开场一次性注入温感手记（不破 KV-Cache）</span>
           </label>
           <label style="display:inline-flex;align-items:center;gap:4px;font-size:12px;">
             <span>自主记忆与手记</span>
-            <select id="jrn-auto-mode" style="width:auto;padding:3px 6px;font-size:12px;">
+            <select id="jrn-auto-mode" onchange="saveJournalSettings()" style="width:auto;padding:3px 6px;font-size:12px;">
               <option value="off">手动（关闭）</option>
               <option value="append_only">自主记录（只增不删）</option>
               <option value="full">全自主（自主写手记与清理）</option>
@@ -381,11 +381,11 @@
           </label>
           <label style="display:inline-flex;align-items:center;gap:4px;font-size:12px;">
             <span>预算字数</span>
-            <input id="jrn-max-chars" type="number" min="200" max="2400" step="100" value="600" style="width:76px;padding:3px 6px;" />
+            <input id="jrn-max-chars" type="number" min="200" max="2400" step="100" value="600" onchange="saveJournalSettings()" style="width:76px;padding:3px 6px;" />
           </label>
         </div>
         <div class="row" style="margin-bottom:8px;gap:8px;">
-          <input id="jrn-pool-path" placeholder="可选：本地 JSONL 候选池路径（例如 D:\path\to\reference-pool.jsonl，留空零依赖）" style="flex:1;" />
+          <input id="jrn-pool-path" onchange="saveJournalSettings()" placeholder="可选：本地 JSONL 候选池路径（例如 D:\path\to\reference-pool.jsonl，留空零依赖）" style="flex:1;" />
           <button class="primary" onclick="saveJournalSettings()">保存配置</button>
         </div>
       </div>
@@ -704,7 +704,7 @@
         const onKey = (e) => { if (e.key === "Escape") close(false); };
         btnCancel.onclick = () => close(false);
         btnOk.onclick = () => close(true);
-        mask.onclick = (e) => { if (e.target === mask) close(false); };
+        // 禁止点击遮罩误关弹窗（防止框选文字拖出窗口时误关）
         window.addEventListener("keydown", onKey);
         document.body.appendChild(mask);
       });
@@ -757,7 +757,7 @@
         };
         btnCancel.onclick = () => close(null);
         btnOk.onclick = () => close(input.value);
-        mask.onclick = (e) => { if (e.target === mask) close(null); };
+        // 禁止点击遮罩误关弹窗（防止框选文字拖出窗口时误关）
         window.addEventListener("keydown", onKey);
         document.body.appendChild(mask);
         setTimeout(() => input.focus(), 10);
