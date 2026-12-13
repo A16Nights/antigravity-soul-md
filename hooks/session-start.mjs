@@ -1,11 +1,10 @@
 #!/usr/bin/env node
-// soul-md · SessionStart Hook（工作区专属人设覆盖 · 所有模型生效）
-// 职责：仅当当前工作区命中「工作区特例绑定」（不同于全局默认人设，或显式禁用人设 __none__）时，
-// 在新会话开场一次性注入完整覆写人设正文，确保原生模型与外接模型均 100% 稳定切换，普通工作区 0 开销。
+// soul-md · 会话绑定、投递回执与开场提示
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
-import { SoulStore, DATA_DIR, resolveWorkspaceBinding } from "../lib/store.mjs";
+import { SoulStore, DATA_DIR, resolveEffectiveBinding } from "../lib/store.mjs";
+import { resolveTranscriptPath, verifyInjectionInTranscript, buildTemporalWhisper, buildPersonaModeShield } from "../lib/delivery.mjs";
 
 const OVERRIDE_STATE_PATH = path.join(DATA_DIR, "ws-override-state.json");
 const MAX_TRACKED_CONVERSATIONS = 128;
@@ -43,18 +42,18 @@ export function loadWsOverrideState(statePath = OVERRIDE_STATE_PATH) {
   }
 }
 
-export function markWsOverrideInjected(conversationId, fingerprint, statePath = OVERRIDE_STATE_PATH) {
+function patchState(conversationId, patch, statePath) {
   const cid = String(conversationId || "").trim();
   if (!cid) return;
   let tmp = "";
   try {
     const state = loadWsOverrideState(statePath);
     const prev = state[cid] && typeof state[cid] === "object" ? state[cid] : {};
-    state[cid] = { ...prev, fp: String(fingerprint || ""), at: Date.now() };
+    state[cid] = { ...prev, ...patch };
     let payload = state;
     const entries = Object.entries(state);
     if (entries.length > MAX_TRACKED_CONVERSATIONS) {
-      entries.sort((a, b) => (Number(b[1]?.at) || 0) - (Number(a[1]?.at) || 0));
+      entries.sort(([, a], [, b]) => (b.lastInteractionAt ?? b.at ?? 0) - (a.lastInteractionAt ?? a.at ?? 0));
       payload = {};
       for (const [k, v] of entries.slice(0, MAX_TRACKED_CONVERSATIONS)) payload[k] = v;
     }
@@ -68,55 +67,74 @@ export function markWsOverrideInjected(conversationId, fingerprint, statePath = 
   }
 }
 
-export function evaluateWorkspaceOverrideSession(input = {}, { store, statePath = OVERRIDE_STATE_PATH } = {}) {
+export function markWsOverrideInjected(conversationId, fingerprint, statePath = OVERRIDE_STATE_PATH) {
+  patchState(conversationId, { fp: String(fingerprint || ""), at: Date.now() }, statePath);
+}
+
+export function markWarmthInjected(conversationId, warmthFp, statePath = OVERRIDE_STATE_PATH, nowMs = Date.now()) {
+  patchState(conversationId, { warmthFp: String(warmthFp || ""), at: nowMs }, statePath);
+}
+
+export function evaluateWorkspaceOverrideSession(input = {}, options = {}) {
+  const { store, statePath = OVERRIDE_STATE_PATH, brainRoot, nowMs = Date.now() } = options;
   const s = store || new SoulStore();
   const cfg = s.getConfig();
-  const binding = resolveWorkspaceBinding(input, cfg);
-  if (!binding.matched || !binding.isOverride) {
+  const binding = resolveEffectiveBinding(input, cfg);
+  let text;
+  if (binding.isOverride) {
+    text = s.renderEffectiveOverrideText(binding, cfg);
+  } else if (cfg.personaMode && cfg.personaMode !== "default") {
+    text = buildPersonaModeShield(cfg.personaMode);
+  } else if (binding.reanchorToken > 0) {
+    text = cfg.defaultCard && cfg.defaultCard !== "__none__"
+      ? `[Soul.md · 手动重锚] 请恢复当前默认人设「${cfg.defaultCard}」。\n${s.renderRuleForCard(cfg.defaultCard, cfg)}`
+      : "[Soul.md · 手动重锚] 当前未启用人设，请保持中性专业的助手风格。";
+  } else {
     return { shouldInject: false, binding };
   }
-  const text = s.renderWorkspaceOverrideText(binding.card, cfg, binding.workspace);
-  const fp = sha16(`${binding.workspace}|${binding.card}|${text}`);
-  const cid = String(input.conversationId || input.conversation_id || "").trim();
+  const fp = sha16(`${binding.source}|${binding.workspace}|${binding.card}|${binding.reanchorToken}|${text}`);
+  const cid = binding.conversationId;
+  let recoveredFrom;
   if (cid) {
-    const state = loadWsOverrideState(statePath);
-    if (state[cid] && state[cid].fp === fp) {
-      return { shouldInject: false, alreadyInjected: true, binding, fp };
+    const prev = loadWsOverrideState(statePath)[cid];
+    const cached = prev?.fp === fp;
+    const check = options.skipDeliveryCheck === true ? null : verifyInjectionInTranscript(
+      resolveTranscriptPath(cid, brainRoot),
+      { marker: "[Soul.md", minStepIndex: cached ? Number(prev.injectedStep) || 0 : 0 }
+    );
+    if (cached) {
+      if (check?.compactDetected) recoveredFrom = "compact";
+      else if (check?.status === "missing") recoveredFrom = "missing_delivery";
+      else return { shouldInject: false, alreadyInjected: true, binding, fp };
     }
-    markWsOverrideInjected(cid, fp, statePath);
+    patchState(cid, {
+      fp, injectedStep: Math.max(0, check?.maxStep ?? 0), at: nowMs, lastInteractionAt: nowMs
+    }, statePath);
   }
-  return { shouldInject: true, binding, fp, text };
+  return { shouldInject: true, binding, fp, text, ...(recoveredFrom && { recoveredFrom }) };
 }
 
-export function markWarmthInjected(conversationId, warmthFp, statePath = OVERRIDE_STATE_PATH) {
-  const cid = String(conversationId || "").trim();
-  if (!cid) return;
-  let tmp = "";
-  try {
-    const state = loadWsOverrideState(statePath);
-    const prev = state[cid] && typeof state[cid] === "object" ? state[cid] : {};
-    state[cid] = { ...prev, warmthFp: String(warmthFp || ""), at: Date.now() };
-    let payload = state;
-    const entries = Object.entries(state);
-    if (entries.length > MAX_TRACKED_CONVERSATIONS) {
-      entries.sort((a, b) => (Number(b[1]?.at) || 0) - (Number(a[1]?.at) || 0));
-      payload = {};
-      for (const [k, v] of entries.slice(0, MAX_TRACKED_CONVERSATIONS)) payload[k] = v;
-    }
-    fs.mkdirSync(path.dirname(statePath), { recursive: true });
-    tmp = `${statePath}.${process.pid}.${Date.now()}.${crypto.randomBytes(2).toString("hex")}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(payload, null, 2) + "\n", "utf8");
-    fs.renameSync(tmp, statePath);
-  } catch {
-    try { if (tmp && fs.existsSync(tmp)) fs.unlinkSync(tmp); } catch {}
+export function evaluateReunionWhisper(input = {}, cfg = {}, { statePath = OVERRIDE_STATE_PATH, nowMs = Date.now() } = {}) {
+  const cid = String(input.conversationId || input.conversation_id || "").trim();
+  if (!cid) return "";
+  const prevLastAt = loadWsOverrideState(statePath)[cid]?.lastInteractionAt;
+  const whisper = buildTemporalWhisper(prevLastAt, {
+    nowMs, enabled: cfg.reunionWhisper?.enabled !== false, gapMinutes: cfg.reunionWhisper?.gapMinutes ?? 240
+  });
+  if (!Number.isFinite(prevLastAt) || nowMs - prevLastAt > 60000) {
+    patchState(cid, { lastInteractionAt: nowMs }, statePath);
   }
+  return whisper;
 }
 
-export function evaluateSessionStart(input = {}, { store, statePath = OVERRIDE_STATE_PATH } = {}) {
+export function evaluateSessionStart(input = {}, options = {}) {
+  const { store, statePath = OVERRIDE_STATE_PATH, nowMs = Date.now() } = options;
   const s = store || new SoulStore();
   const cfg = s.getConfig();
-  const wsRes = evaluateWorkspaceOverrideSession(input, { store: s, statePath });
-  const activeCard = wsRes.binding?.matched ? wsRes.binding.card : cfg.defaultCard;
+  // 覆写注入也会更新时间戳，须先计算重逢间隔。
+  const whisper = evaluateReunionWhisper(input, cfg, { statePath, nowMs });
+  const wsRes = evaluateWorkspaceOverrideSession(input, { ...options, store: s, nowMs });
+  const activeCard = wsRes.binding.card;
   const warmthOnly = s.buildWarmthWakeupSection(activeCard, cfg);
   const autoDirective = s.buildAutonomousDirectiveSection(activeCard, cfg);
   let warmthText = [warmthOnly, autoDirective].filter(Boolean).join("\n\n");
@@ -128,13 +146,14 @@ export function evaluateSessionStart(input = {}, { store, statePath = OVERRIDE_S
     if (state[cid] && state[cid].warmthFp === wfp) {
       warmthText = "";
     } else {
-      markWarmthInjected(cid, wfp, statePath);
+      markWarmthInjected(cid, wfp, statePath, nowMs);
     }
   }
 
   const parts = [];
   if (wsRes.shouldInject && wsRes.text) parts.push(wsRes.text);
   if (warmthText) parts.push(warmthText);
+  if (whisper) parts.push(whisper);
 
   if (parts.length === 0) {
     return { shouldInject: false, wsOverride: wsRes, warmthInjected: false, text: "" };

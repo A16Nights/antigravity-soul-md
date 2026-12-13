@@ -11,6 +11,11 @@ description: >-
 
 苍蓝魂匣提供多人设卡切换、工作区人设绑定、分层文件记忆以及右侧可视化面板（`[Soul.md 人设工坊](sidecar://soul-md/studio/)；Antigravity 2.35.1+ 回复含该链接会自动在侧栏展开，仅在用户要求打开面板时按需输出`）。
 
+## v2.9.0 · 单会话控制
+- 用 `soul_switch` 指定 `scope: "conversation"`、`conversationId` 和 `name`；`__none__` 禁用人设，`__inherit__` 移除覆盖。OOC 暂停优先于会话、工作区和全局绑定。
+- 保留会话 ID，省略 name，传 `pause: true` 暂停、`pause: false` 恢复或 `reanchor: true` 在下一轮重锚（Re-anchor）。投递回执缺失时自动补投。
+- Studio → 工作区绑定：输出模式默认不变，可选 `companion`（保持代码产物纯净）或 `immersive`（全沉浸）；久别重逢时间感知默认开启，间隔 240 分钟，可调整或关闭。
+
 ## 数据目录
 - 人设卡：`~/.gemini/soul-md\cards\<name>.md`
 - 配置文件：`~/.gemini/soul-md\config.json`

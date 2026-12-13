@@ -28,6 +28,12 @@
 
 **Soul.md Studio** brings hot-swappable multi-persona management, per-workspace persona overrides, external-model-aware `PreInvocation` identity anchor reinforcement, per-persona toggleable layered Markdown memory (`core.md` + `topics/*.md`), and a visual Sidecar + Web UI workbench to **Google Antigravity**—with zero third-party dependencies.
 
+### v2.9.0 · Conversation overrides and companion settings
+
+In Studio → Workspace Bindings, enter a conversation ID to switch cards or disable the persona for that chat. OOC pause preserves the binding. After resuming, use Re-anchor to refresh the persona on the next turn. Missing delivery receipts trigger an automatic retry.
+
+Output stays unchanged by default. Choose `companion` to keep persona language out of code artifacts or `immersive` for full immersion. Reunion time awareness tells the model how long you’ve been away after a configurable gap (enabled by default, 240 minutes). You can turn it off in the same panel.
+
 <table>
 <tr>
 <td width="50%" valign="top">

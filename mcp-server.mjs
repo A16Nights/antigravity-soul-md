@@ -46,12 +46,16 @@ const TOOLS = [
   },
   {
     name: "soul_switch",
-    description: "切换全局默认人设卡，或为指定工作区绑定/解绑人设卡。切换后自动更新 Antigravity 规则，下一轮对话立即生效。",
+    description: "切换全局、工作区或单会话人设，或暂停、恢复、重锚指定会话。",
     inputSchema: {
       type: "object",
       properties: {
-        name: { type: "string", description: "目标人设卡名称；传 '__none__' 表示禁用人设，传 '__inherit__'（仅工作区）表示取消工作区覆盖" },
-        workspace: { type: "string", description: "可选：工作区绝对路径。省略则切换全局默认人设卡" }
+        name: { type: "string", description: "目标卡名；__none__ 禁用，__inherit__ 取消工作区或会话覆盖" },
+        workspace: { type: "string", description: "工作区绝对路径；兼容仅传 workspace 的工作区切换" },
+        scope: { type: "string", enum: ["global", "workspace", "conversation"], default: "global" },
+        conversationId: { type: "string", description: "会话绑定、暂停或重锚时必填" },
+        pause: { type: "boolean", description: "true 暂停会话人设，false 恢复，无需 name" },
+        reanchor: { type: "boolean", description: "true 让指定会话下一轮重新定锚，无需 name" }
       }
     }
   },
@@ -171,19 +175,35 @@ function sendError(id, code, message, data) {
 
 function dispatchTool(name, args = {}) {
   switch (name) {
-    case "soul_list":
-      return store.listCards();
+    case "soul_list": {
+      const { conversationCards, sessionControls, personaMode, reunionWhisper } = store.getConfig();
+      return { ...store.listCards(), conversationCards, sessionControls, personaMode, reunionWhisper };
+    }
     case "soul_read":
       return store.readCard(args.name);
     case "soul_update":
       return store.saveCard(args.name, args.content);
     case "soul_delete":
       return store.deleteCard(args.name);
-    case "soul_switch":
-      if (args.workspace) {
+    case "soul_switch": {
+      const { conversationId, pause, reanchor } = args;
+      if (pause !== undefined || reanchor === true) {
+        const result = pause !== undefined ? store.setSessionPause(conversationId, pause) : null;
+        return reanchor === true ? store.triggerSessionReanchor(conversationId) : result;
+      }
+      if (reanchor !== undefined && !args.name) throw new Error("请指定 name 或传入 reanchor=true");
+      const scope = args.scope ?? (args.workspace ? "workspace" : "global");
+      if (scope === "conversation") {
+        if (!args.name) throw new Error("会话绑定需要 name，解绑请传 __inherit__");
+        return store.setConversationCard(conversationId, args.name === "__inherit__" ? null : args.name);
+      }
+      if (scope === "workspace") {
+        if (!args.workspace) throw new Error("工作区绑定需要 workspace");
         return store.setWorkspaceCard(args.workspace, args.name);
       }
+      if (scope !== "global") throw new Error("无效的 scope");
       return store.setDefaultCard(args.name);
+    }
     case "soul_memory_toggle":
       return store.toggleCardMemory(args.card, args.enabled);
     case "memory_read":
@@ -254,7 +274,7 @@ rl.on("line", (line) => {
         sendResponse(id, {
           protocolVersion: params?.protocolVersion || "2024-11-05",
           capabilities: { tools: {}, resources: {} },
-          serverInfo: { name: "soul-md", version: "2.8.0" }
+          serverInfo: { name: "soul-md", version: "2.9.0" }
         });
         break;
       case "ping":

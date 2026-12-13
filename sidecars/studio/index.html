@@ -307,6 +307,28 @@
         <strong style="display:block;margin-bottom:8px;">自定义 / 异常绑定记录</strong>
         <div id="ws-list" class="card-list"></div>
       </div>
+      <div class="card card-list" id="session-controls">
+        <strong>会话级绑定与陪伴策略（v2.9.0）</strong>
+        <label class="row">人设输出模式
+          <select id="persona-mode" style="flex:1;min-width:0">
+            <option value="default">默认（保持原样）</option>
+            <option value="companion">Companion（代码产物纯净护盾）</option>
+            <option value="immersive">Immersive（全沉浸）</option>
+          </select>
+        </label>
+        <div class="row between">
+          <label class="switch"><input type="checkbox" id="reunion-enabled"> 久别重逢时间感知</label>
+          <label>间隔 <input id="reunion-gap" type="number" required min="15" max="10080" value="240" style="width:92px"> 分钟</label>
+        </div>
+        <strong>单会话覆盖</strong>
+        <div class="meta">仅影响指定会话，优先于工作区绑定。恢复继承会同时清除该会话的暂停与重锚记录。</div>
+        <form id="session-bind" class="row">
+          <input id="conversation-id" aria-label="会话 ID" placeholder="会话 ID（conversationId）" required maxlength="128">
+          <select id="conversation-card" aria-label="会话人设卡" style="flex:1;min-width:0"></select>
+          <button type="submit" class="primary">绑定会话</button>
+        </form>
+        <div id="session-list" class="card-list" aria-live="polite"></div>
+      </div>
     </section>
 
     <!-- TAB 3: 分层记忆 -->
@@ -439,6 +461,7 @@
 
   <div id="toast" class="toast"></div>
 
+  <script src="/session-controls.js"></script>
   <script>
     const params = new URLSearchParams(location.search);
     const TOKEN = params.get("token") || "";
@@ -973,6 +996,7 @@
     }
 
     function renderWorkspaces() {
+      window.renderSessionControls?.(state);
       const sel = document.getElementById("ws-card");
       if (sel) {
         const prevVal = sel.value;

@@ -139,6 +139,45 @@ function openDirectoryInExplorer(dirPath) {
   return target;
 }
 
+function sessionState({ conversationCards, sessionControls, personaMode, reunionWhisper }) {
+  return { conversationCards, sessionControls, personaMode, reunionWhisper };
+}
+
+function requireParam(valid, message) {
+  if (!valid) throw Object.assign(new Error(message), { statusCode: 400 });
+}
+
+const sessionRoutes = new Map([
+  ["/api/conversation-bind", ({ conversationId, cardName, resetControls }) => {
+    requireParam(cardName === null || typeof cardName === "string", "请指定人设卡，或传 null 恢复继承");
+    requireParam(resetControls === undefined || (resetControls === true && cardName === null), "仅恢复继承时可清除会话控制");
+    const cfg = store.setConversationCard(conversationId, cardName);
+    const id = conversationId.trim();
+    if (resetControls && Object.hasOwn(cfg.sessionControls, id)) {
+      delete cfg.sessionControls[id];
+      store.saveConfig(cfg);
+    }
+    return cfg;
+  }],
+  ["/api/session-control", ({ conversationId, paused, reanchor }) => {
+    requireParam(paused === undefined || typeof paused === "boolean", "paused 必须为布尔值");
+    requireParam(reanchor === undefined || typeof reanchor === "boolean", "reanchor 必须为布尔值");
+    requireParam(typeof paused === "boolean" || reanchor === true, "请指定暂停、恢复或重锚操作");
+    let cfg;
+    if (typeof paused === "boolean") cfg = store.setSessionPause(conversationId, paused);
+    if (reanchor === true) cfg = store.triggerSessionReanchor(conversationId);
+    return cfg;
+  }],
+  ["/api/persona-mode", ({ personaMode }) => store.setPersonaMode(personaMode)],
+  ["/api/reunion-whisper", ({ enabled, gapMinutes }) => {
+    requireParam(enabled !== undefined || gapMinutes !== undefined, "请指定开关或间隔分钟数");
+    const patch = {};
+    if (enabled !== undefined) patch.enabled = enabled;
+    if (gapMinutes !== undefined) patch.gapMinutes = gapMinutes;
+    return store.setReunionWhisper(patch);
+  }]
+]);
+
 let actualPort = PORT;
 
 const server = http.createServer(async (req, res) => {
@@ -157,8 +196,8 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  if (req.method === "GET" && pathname === "/journal-tab.js") {
-    const jsPath = path.join(__dirname, "journal-tab.js");
+  if (req.method === "GET" && ["/journal-tab.js", "/session-controls.js"].includes(pathname)) {
+    const jsPath = path.join(__dirname, pathname.slice(1));
     if (fs.existsSync(jsPath)) {
       res.writeHead(200, { "Content-Type": "application/javascript; charset=utf-8" });
       res.end(fs.readFileSync(jsPath, "utf8"));
@@ -218,7 +257,14 @@ const server = http.createServer(async (req, res) => {
         const webUrl = TOKEN
           ? `http://127.0.0.1:${actualPort}/?token=${encodeURIComponent(TOKEN)}`
           : `http://127.0.0.1:${actualPort}/`;
-        sendJson(res, 200, { ...store.listCards(), cardsDir: store.cardsDir, webUrl });
+        sendJson(res, 200, { ...store.listCards(), ...sessionState(store.getConfig()), cardsDir: store.cardsDir, webUrl });
+        return;
+      }
+      if (req.method === "POST" && sessionRoutes.has(pathname)) {
+        const body = await readBody(req);
+        requireParam(body && typeof body === "object" && !Array.isArray(body), "请求体必须为 JSON 对象");
+        const cfg = sessionRoutes.get(pathname)(body);
+        sendJson(res, 200, { ok: true, ...sessionState(cfg) });
         return;
       }
       if (req.method === "GET" && pathname === "/api/storage") {
@@ -391,7 +437,9 @@ const server = http.createServer(async (req, res) => {
       }
       sendJson(res, 404, { error: "API route not found" });
     } catch (err) {
-      const code = Number.isInteger(err?.statusCode) ? err.statusCode : 400;
+      // Store validation throws plain Errors; filesystem and runtime errors are server failures.
+      const internal = sessionRoutes.has(pathname) && (err.code || err.constructor !== Error);
+      const code = Number.isInteger(err?.statusCode) ? err.statusCode : internal ? 500 : 400;
       if (code === 413) res.setHeader("Connection", "close");
       sendJson(res, code, { error: err.message || String(err) });
     }

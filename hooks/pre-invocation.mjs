@@ -2,9 +2,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { SoulStore, resolveWorkspaceBinding, sanitizeName } from "../lib/store.mjs";
+import { SoulStore, sanitizeName } from "../lib/store.mjs";
 import { isExternalModel } from "../lib/external-model-guard.mjs";
-import { evaluateWorkspaceOverrideSession } from "./session-start.mjs";
+import { evaluateReunionWhisper, evaluateWorkspaceOverrideSession } from "./session-start.mjs";
 import { matchLorebookEntries } from "../lib/lorebook.mjs";
 import { evaluateSteppedSoulAnchor, pinSoulSession } from "../lib/session-pinning.mjs";
 
@@ -72,10 +72,12 @@ export function handlePreInvocation(input = {}, options = {}) {
   const dataDir = options.dataDir || store.dataDir;
   const parts = [];
 
-  // 1) 工作区特例兜底注入（所有模型含 Antigravity 原生模型生效，每会话/每次切换绑定仅注入一次，不破坏 KV-Cache）
+  // 先读取上次交互时间，再更新投递回执。
+  const statePath = options.overrideStatePath ?? (dataDir ? path.join(dataDir, "ws-override-state.json") : undefined);
+  const nowMs = options.nowMs ?? Date.now();
+  const whisper = evaluateReunionWhisper(input, cfg, { statePath, nowMs });
   const wsOverride = evaluateWorkspaceOverrideSession(input, {
-    store,
-    ...(options.overrideStatePath ? { statePath: options.overrideStatePath } : {})
+    store, statePath, nowMs, brainRoot: options.brainRoot, skipDeliveryCheck: options.skipDeliveryCheck
   });
   if (wsOverride.shouldInject && wsOverride.text) {
     parts.push(wsOverride.text);
@@ -87,8 +89,7 @@ export function handlePreInvocation(input = {}, options = {}) {
       ? options.isExternalModel(input)
       : isExternalModel(input);
   if (cfg.anchor?.enabled !== false && externalModel) {
-    const binding = resolveWorkspaceBinding(input, cfg);
-    const activeCard = binding.matched ? binding.card : cfg.defaultCard;
+    const activeCard = wsOverride.binding.card;
     let liveSnapshot = null;
 
     if (activeCard === "__none__") {
@@ -178,6 +179,7 @@ export function handlePreInvocation(input = {}, options = {}) {
     }
   }
 
+  if (whisper) parts.push(whisper);
   if (parts.length === 0) return {};
 
   return {
