@@ -526,7 +526,7 @@
         const sec = document.getElementById("tab-" + t);
         if (sec) sec.classList.toggle("hidden", t !== name);
       });
-      if (name === "memory") loadMemory();
+      if (name === "memory" && !memoryEditorDirty) loadMemory();
       if (name === "journal") {
         window.loadJournal?.();
         window.loadWarmthPool?.();
@@ -534,16 +534,55 @@
       }
     }
 
-    async function refreshAll(manual = false) {
+    const memEditor = document.getElementById("mem-editor");
+    let memoryEditorDirty = false;
+    memEditor.addEventListener("input", () => { memoryEditorDirty = true; });
+
+    function isUserInteractingForAutoRefresh() {
+      const focus = document.activeElement;
+      return document.hidden || cardEditorDirty || memoryEditorDirty ||
+        !!document.querySelector('dialog[open], [role="dialog"], [aria-modal="true"]') ||
+        ["INPUT", "TEXTAREA", "SELECT"].includes(focus?.tagName) || !!focus?.isContentEditable;
+    }
+
+    let autoRefreshing = false;
+    let refreshSeq = 0;
+    async function autoRefresh() {
+      if (autoRefreshing || isUserInteractingForAutoRefresh()) return;
+      autoRefreshing = true;
+      try {
+        await refreshAll(false, true);
+      } catch {
+        // 后台刷新失败保留当前界面，下轮重试。
+      } finally {
+        autoRefreshing = false;
+      }
+    }
+
+    async function refreshAll(manual = false, silent = false) {
+      const seq = ++refreshSeq;
       const btn = document.getElementById("refresh-btn");
       if (manual && btn) btn.classList.add("spinning");
       try {
-        state = await api("/api/state");
-        window.state = state;
+        const next = await api("/api/state");
+        if (silent && (seq !== refreshSeq || isUserInteractingForAutoRefresh() || !Array.isArray(next.cards))) return;
+        if (!silent || JSON.stringify(next) !== JSON.stringify(state)) applyState(next);
+        if (selectedCard && !cardEditorDirty && (!silent || loadedCard !== selectedCard)) {
+          await selectCard(selectedCard, silent);
+        }
+        if (silent && seq === refreshSeq && !isUserInteractingForAutoRefresh()) {
+          const tab = document.querySelector(".tab.active")?.dataset.tab;
+          if (tab === "memory") await loadMemory(true);
+          if (tab === "journal") await window.loadJournal?.(true);
+        }
       } finally {
         if (manual && btn) setTimeout(() => btn.classList.remove("spinning"), 260);
       }
       if (manual) toast("已刷新最新状态");
+    }
+
+    function applyState(next) {
+      state = window.state = next;
       document.getElementById("active-badge").textContent = state.defaultCard ? ("默认：" + state.defaultCard) : "默认：已停用";
       const openDirBtn = document.getElementById("open-cards-dir-btn");
       if (openDirBtn && state.cardsDir) {
@@ -569,18 +608,16 @@
         selInt.value = iv;
       }
       if (statusAnchor) statusAnchor.textContent = anchorOn ? "当前：已开启（外接模型）" : "当前：已关闭";
-      const prevSelected = selectedCard;
-      if (!selectedCard || !state.cards.some((c) => c.name === selectedCard)) {
-        selectedCard = state.defaultCard || (state.cards[0] && state.cards[0].name) || null;
+      if (!cardEditorDirty && (!selectedCard || !state.cards.some((c) => c.name === selectedCard))) {
+        selectedCard = state.defaultCard || state.cards[0]?.name || null;
+        loadedCard = null;
+        _cardEditorEl.value = "";
+        document.getElementById("editor-title").textContent = "编辑人设卡";
       }
       renderCards();
       renderWorkspaces();
       renderMemSelectors();
       window.renderJournalSelectors?.();
-      // 若用户当前正在编辑同一张人设卡且有未保存改动，不静默覆盖编辑器内容
-      if (selectedCard && (!cardEditorDirty || selectedCard !== prevSelected)) {
-        await selectCard(selectedCard);
-      }
     }
 
     function renderCards() {
@@ -628,19 +665,23 @@
     const _cardEditorEl = document.getElementById("card-editor");
     if (_cardEditorEl) _cardEditorEl.addEventListener("input", () => { cardEditorDirty = true; });
 
-    async function selectCard(name) {
+    let loadedCard = null;
+    async function selectCard(name, silent = false) {
+      const before = _cardEditorEl.value;
       selectedCard = name;
       const seq = ++selectCardSeq;
       try { window.AzureTone?.applySeed(name); } catch {}
       renderCards();
       try {
         const data = await api("/api/card?name=" + encodeURIComponent(name));
-        if (seq !== selectCardSeq || name !== selectedCard) return;
+        if (seq !== selectCardSeq || name !== selectedCard || before !== _cardEditorEl.value) return;
+        if (silent && isUserInteractingForAutoRefresh()) return;
+        loadedCard = name;
         document.getElementById("editor-title").textContent = "编辑人设卡：" + name;
         document.getElementById("card-editor").value = data.content || "";
         cardEditorDirty = false;
       } catch (e) {
-        toast("加载人设卡失败：" + e.message);
+        if (!silent) toast("加载人设卡失败：" + e.message);
       }
     }
 
@@ -649,7 +690,7 @@
       try {
         const content = document.getElementById("card-editor").value;
         const res = await api("/api/card", { method: "POST", body: JSON.stringify({ name: selectedCard, content }) });
-        cardEditorDirty = false;
+        cardEditorDirty = _cardEditorEl.value !== content;
         const lintIssues = Array.isArray(res?.lint?.issues) ? res.lint.issues : [];
         const warns = lintIssues.filter((i) => i.level === "warn" || i.level === "error");
         if (warns.length > 0) {
@@ -1051,30 +1092,41 @@
       await loadMemory();
     }
 
-    async function loadMemory() {
+    let memorySeq = 0;
+    async function loadMemory(silent = false) {
+      const seq = ++memorySeq;
+      const before = memEditor.value;
       const card = document.getElementById("mem-card").value;
       const scope = document.getElementById("mem-scope").value;
       try {
         const data = await api(`/api/memory/list?card=${encodeURIComponent(card)}&scope=${encodeURIComponent(scope)}`);
-        const sel = document.getElementById("mem-topic");
+        if (seq !== memorySeq || before !== memEditor.value || (silent && isUserInteractingForAutoRefresh())) return;
         const opts = ['<option value="core">core.md（常驻核心记忆）</option>']
           .concat((data.topics || []).map((t) => `<option value="${escapeHtml(t.key)}">topics/${escapeHtml(t.key)}.md</option>`));
-        sel.innerHTML = opts.join("");
-        sel.value = currentTopic;
-        if (!sel.value) sel.value = "core";
-        await loadTopicContent();
+        const topic = data.topics?.some(t => t.key === currentTopic) ? currentTopic : "core";
+        await loadTopicContent(topic, silent, opts);
       } catch (e) {
-        document.getElementById("mem-editor").value = "";
+        if (silent) return;
         toast(e.message);
       }
     }
 
-    async function loadTopicContent() {
+    async function loadTopicContent(topic = document.getElementById("mem-topic").value || "core", silent = false, opts) {
+      const seq = ++memorySeq;
+      const before = memEditor.value;
       const card = document.getElementById("mem-card").value;
       const scope = document.getElementById("mem-scope").value;
-      currentTopic = document.getElementById("mem-topic").value || "core";
-      const data = await api(`/api/memory/read?card=${encodeURIComponent(card)}&scope=${encodeURIComponent(scope)}&topic=${encodeURIComponent(currentTopic)}`);
-      document.getElementById("mem-editor").value = data.content || "";
+      const data = await api(`/api/memory/read?card=${encodeURIComponent(card)}&scope=${encodeURIComponent(scope)}&topic=${encodeURIComponent(topic)}`);
+      if (seq !== memorySeq || before !== memEditor.value || (silent && isUserInteractingForAutoRefresh()) ||
+          card !== document.getElementById("mem-card").value || scope !== document.getElementById("mem-scope").value) return;
+      if (opts) {
+        const sel = document.getElementById("mem-topic");
+        sel.innerHTML = opts.join("");
+        sel.value = topic;
+      }
+      currentTopic = topic;
+      if (memEditor.value !== data.content) memEditor.value = data.content || "";
+      memoryEditorDirty = false;
     }
 
     async function saveTopicContent() {
@@ -1083,7 +1135,10 @@
       const content = document.getElementById("mem-editor").value;
       await api("/api/memory/rewrite", { method: "POST", body: JSON.stringify({ card, scope, topic: currentTopic, content }) });
       toast("已保存记忆：" + currentTopic);
-      await loadMemory();
+      if (memEditor.value === content) {
+        memoryEditorDirty = false;
+        await loadMemory();
+      }
     }
 
     async function promptNewTopic() {
@@ -1120,6 +1175,10 @@
       return String(s).replace(/[&<>"']/g, (m) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m]));
     }
     try { applyTheme(localStorage.getItem("soul_md_theme") || "dark"); } catch {}
+    setInterval(autoRefresh, 5000);
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) autoRefresh();
+    });
     refreshAll().catch((e) => toast("加载失败：" + e.message));
   </script>
 

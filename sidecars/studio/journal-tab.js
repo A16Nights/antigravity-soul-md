@@ -162,8 +162,11 @@
     return false;
   }
 
-  async function loadJournal() {
-    renderJournalSelectors();
+  let journalSeq = 0;
+  let lastJournalSnapshot = "";
+  async function loadJournal(silent = false) {
+    const seq = ++journalSeq;
+    if (!silent) renderJournalSelectors();
     const card = getSelectedJournalCard();
     const cardChanged = Boolean(lastJournalCard && card !== lastJournalCard);
     const monthSel = document.getElementById("jrn-month");
@@ -182,6 +185,9 @@
     }
     try {
       const data = await window.api("/api/journal/list?" + qs.toString());
+      if (seq !== journalSeq || (silent && window.isUserInteractingForAutoRefresh())) return;
+      const snapshot = JSON.stringify([qs.toString(), data]);
+      if (silent && snapshot === lastJournalSnapshot) return;
       if (monthSel) {
         const cur = monthSel.value;
         monthSel.innerHTML = "";
@@ -195,11 +201,14 @@
       renderNewEntryTagBar(data.allTags || data.availableTags || []);
       const pruned = renderJournalTagBar(data.availableTags || []);
       if (pruned) {
-        await loadJournal();
+        await loadJournal(silent);
         return;
       }
       renderJournalEntries(data.entries || [], card);
+      lastJournalSnapshot = snapshot;
     } catch (err) {
+      if (silent || seq !== journalSeq) return;
+      lastJournalSnapshot = "";
       const box = document.getElementById("jrn-list");
       if (box) {
         box.innerHTML = "";
@@ -207,7 +216,7 @@
       }
       window.toast("加载手记失败：" + err.message, true);
     }
-    if (cardChanged) {
+    if (cardChanged && !silent) {
       await loadJournalTrash();
     }
   }
