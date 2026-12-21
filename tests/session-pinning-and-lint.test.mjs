@@ -27,7 +27,7 @@ function makeTmpDir(prefix = "soul-pin-") {
 test("soul-md session-pinning: locks card+core snapshot per session while stepped relay still fires dynamic lorebook", () => {
   const tmp = makeTmpDir();
   try {
-    const store = new SoulStore({ dataDir: tmp });
+    const store = new SoulStore({ dataDir: tmp, pluginDir: path.join(tmp, "plugin") });
     store.saveCard("小仓唯", "# 人设卡：小仓唯\n<!-- soul-md-anchor-start -->\n保持温柔柔和的原始人设锚点。\n<!-- soul-md-anchor-end -->");
     store.setDefaultCard("小仓唯");
     store.memoryAppend({ topic: "core", content: "初始核心记忆 V1", card: "小仓唯" });
@@ -201,7 +201,7 @@ test("soul-md soul-lint: flags adversarial phrasing, conflicting style constrain
 test("soul-md P0/P1 boundaries: explicit card switch overrides pin, skipped step retry stays skipped, and Studio enforces 413/CSRF/custom cardsDir", async () => {
   const tmp = makeTmpDir("soul-p0-");
   try {
-    const store = new SoulStore({ dataDir: tmp });
+    const store = new SoulStore({ dataDir: tmp, pluginDir: path.join(tmp, "plugin") });
     store.saveCard("卡甲", "# 卡甲\n<!-- soul-md-anchor-start -->\n我是卡甲锚点。\n<!-- soul-md-anchor-end -->");
     store.saveCard("卡乙", "# 卡乙\n<!-- soul-md-anchor-start -->\n我是卡乙锚点。\n<!-- soul-md-anchor-end -->");
     store.setDefaultCard("卡甲");
@@ -273,6 +273,7 @@ test("soul-md P0/P1 boundaries: explicit card switch overrides pin, skipped step
       env: {
         ...process.env,
         SOUL_MD_DATA_DIR: tmp,
+        SOUL_MD_PLUGIN_DIR: store.pluginDir,
         PORT: "0",
         ANTIGRAVITY_SIDECAR_UI_TOKEN: "",
         ANTIGRAVITY_SIDECAR_AUTH_TOKEN: "",

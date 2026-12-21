@@ -238,6 +238,11 @@ const server = http.createServer(async (req, res) => {
           backupFiles: [store.configPath],
           backupBaseDir: path.join(path.dirname(store.configPath), "backups"),
         });
+        if (result.ok && result.updated) {
+          try {
+            store.syncAllRules();
+          } catch {}
+        }
         const conflict = ["DIRTY_WORKTREE", "UPDATE_IN_PROGRESS"].includes(result.code);
         sendJson(res, result.ok ? 200 : conflict ? 409 : 500, result);
         return;

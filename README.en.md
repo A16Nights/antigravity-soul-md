@@ -28,6 +28,10 @@
 
 **Soul.md Studio** brings hot-swappable multi-persona management, per-workspace persona overrides, external-model-aware `PreInvocation` identity anchor reinforcement, per-persona toggleable layered Markdown memory (`core.md` + `topics/*.md`), and a visual Sidecar + Web UI workbench to **Google Antigravity**—with zero third-party dependencies.
 
+### v2.9.4 · Automatic rule recovery after updates
+
+Studio syncs global and workspace rules immediately after a successful update. If a plugin update overwrites an existing global rule, the plugin restores it from the selected default card on the next startup. To stay within Antigravity’s 24 KB (24,000-byte) file limit, the global rule reserves space for the full persona card and topic index before fitting core memory into the remaining UTF-8 byte budget. Any cuts to the middle of core memory affect only the generated rule.
+
 ### v2.9.0 · Conversation overrides and companion settings
 
 In Studio → Workspace Bindings, enter a conversation ID to switch cards or disable the persona for that chat. OOC pause preserves the binding. After resuming, use Re-anchor to refresh the persona on the next turn. Missing delivery receipts trigger an automatic retry.

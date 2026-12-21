@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import os from "node:os";
 import fs from "node:fs";
-import { SoulStore, resolveEffectiveBinding } from "../lib/store.mjs";
+import { PLUGIN_DIR, SoulStore, resolveEffectiveBinding } from "../lib/store.mjs";
 import { resolveTranscriptPath, verifyInjectionInTranscript, buildTemporalWhisper, buildPersonaModeShield } from "../lib/delivery.mjs";
 
 function temp(t) {
@@ -290,4 +290,124 @@ test("MCP stdio: 会话绑定、暂停、重锚、恢复与列表", t => {
   assert.equal(results[4].personaMode, "default");
   assert.equal(results[4].reunionWhisper.gapMinutes, 240);
   assert.deepEqual(results[5].conversationCards, {});
+});
+
+test("显式全局规则路径优先于插件目录", t => {
+  const dir = temp(t);
+  const target = path.join(dir, "custom", "rule.md");
+  const pluginDir = path.join(dir, "plugin");
+  const store = new SoulStore({ dataDir: dir, pluginDir, globalRulePath: path.relative(process.cwd(), target) });
+  assert.equal(store.globalRulePath, target);
+  store.setDefaultCard("冷静工程助手");
+  assert.ok(fs.existsSync(target));
+  assert.ok(!fs.existsSync(path.join(pluginDir, "rules", "AGENTS.md")));
+});
+
+test("独立数据目录不写入已安装插件", t => {
+  const dir = temp(t);
+  const previous = process.env.SOUL_MD_PLUGIN_DIR;
+  const previousData = process.env.SOUL_MD_DATA_DIR;
+  delete process.env.SOUL_MD_PLUGIN_DIR;
+  try {
+    const store = new SoulStore({ dataDir: dir });
+    assert.equal(store.globalRulePath, path.join(dir, ".isolated-plugin-rules", "AGENTS.md"));
+    assert.notEqual(store.globalRulePath, path.join(PLUGIN_DIR, "rules", "AGENTS.md"));
+    store.syncGlobalRule();
+    assert.ok(fs.existsSync(store.globalRulePath));
+
+    const envDir = path.join(dir, "env-only");
+    process.env.SOUL_MD_DATA_DIR = envDir;
+    const envStore = new SoulStore();
+    assert.equal(envStore.globalRulePath, path.join(envDir, ".isolated-plugin-rules", "AGENTS.md"));
+    assert.equal(envStore.dshPatchPath, "");
+
+    const migDir = path.join(dir, "migrate-strip");
+    const migPlugin = path.join(dir, "migrate-plugin");
+    fs.mkdirSync(path.join(migPlugin, "rules"), { recursive: true });
+    fs.writeFileSync(
+      path.join(migPlugin, "rules", "AGENTS.md"),
+      "<!-- soul-md:card=旧卡 -->\n<!-- soul-md:global-default -->\n> **工作区特例优先级说明**：说明文本。\n\n# 纯净正文\n\n<!-- soul-md-memory-start -->\n记忆",
+      "utf8"
+    );
+    const migStore = new SoulStore({ dataDir: migDir, pluginDir: migPlugin, dshPatchPath: "" });
+    const migrated = fs.readFileSync(migStore.cardPath("默认工程助手"), "utf8");
+    assert.equal(migrated, "# 纯净正文\n");
+  } finally {
+    if (previous !== undefined) process.env.SOUL_MD_PLUGIN_DIR = previous;
+    else delete process.env.SOUL_MD_PLUGIN_DIR;
+    if (previousData !== undefined) process.env.SOUL_MD_DATA_DIR = previousData;
+    else delete process.env.SOUL_MD_DATA_DIR;
+  }
+});
+
+test("初始化只修复已存在且卡标记缺失或错误的全局规则", t => {
+  const store = fixture(t);
+  const file = store.globalRulePath;
+  const read = () => fs.readFileSync(file, "utf8");
+  store.saveConfig({ ...store.getConfig(), defaultCard: "冷静工程助手" });
+  store.ensureInitialized();
+  assert.equal(fs.existsSync(file), false);
+  store.syncGlobalRule();
+  const expected = read();
+  assert.ok(expected.startsWith("<!-- soul-md:card=冷静工程助手 -->\n"));
+  for (const overwritten of ["# 默认工程助手", "<!-- soul-md:card=默认工程助手 -->", "x".repeat(512) + expected]) {
+    fs.writeFileSync(file, overwritten);
+    store.ensureInitialized();
+    assert.equal(read(), expected);
+  }
+  fs.appendFileSync(file, "unchanged");
+  store.ensureGlobalRuleSynced();
+  assert.equal(read(), expected + "unchanged");
+  store.saveConfig({ ...store.getConfig(), defaultCard: "不存在" });
+  fs.writeFileSync(file, "keep");
+  store.ensureGlobalRuleSynced();
+  assert.equal(read(), "keep");
+  store.saveConfig({ ...store.getConfig(), defaultCard: "__none__" });
+  store.ensureGlobalRuleSynced();
+  assert.ok(read().startsWith("<!-- soul-md:card=__none__ -->\n"));
+
+  const nextData = path.join(temp(t), "rebound");
+  fs.mkdirSync(path.join(nextData, "cards"), { recursive: true });
+  fs.writeFileSync(path.join(nextData, "cards", "冷静工程助手.md"), "# 切换目录后的同名新卡\n", "utf8");
+  fs.writeFileSync(path.join(nextData, "config.json"), JSON.stringify({ defaultCard: "冷静工程助手" }), "utf8");
+  store.saveConfig({ ...store.getConfig(), defaultCard: "冷静工程助手" });
+  store.syncGlobalRule();
+  store.rebindDataDir(nextData);
+  assert.match(read(), /切换目录后的同名新卡/);
+});
+
+test("全局规则按 UTF-8 字节裁剪核心记忆，保留完整卡、索引和结束标记", t => {
+  const store = fixture(t);
+  const card = "预算";
+  store.saveCard(card, "# 预算\n" + "文字🌍".repeat(1200));
+  store.setDefaultCard(card);
+  store.setWorkspaceCard(temp(t), "冷静工程助手");
+  store.memoryRewrite({ card, topic: "core", content: "起点" + "🌍文".repeat(10000) + "终点" });
+  store.memoryRewrite({ card, topic: "notes", content: "# 主题\n" + "a".repeat(119) + "🌍" });
+  const cfg = store.getConfig();
+  const base = fs.readFileSync(store.cardPath(card), "utf8");
+  store.syncGlobalRule();
+  const raw = fs.readFileSync(store.globalRulePath);
+  assert.ok(raw.length <= 23800);
+  const rule = new TextDecoder("utf-8", { fatal: true }).decode(raw);
+  assert.ok(rule.startsWith("<!-- soul-md:card=预算 -->\n<!-- soul-md:global-default -->"));
+  assert.ok(rule.includes(base));
+  assert.match(rule, /起点[\s\S]*超出规则文件字节预算[\s\S]*终点[\s\S]*### 主题记忆索引[\s\S]*notes[\s\S]*<!-- soul-md-memory-end -->\s*$/);
+  assert.ok(!rule.includes("\uFFFD"));
+  assert.equal(store.buildMemorySection(card, cfg, { maxBytes: 10 }), "");
+  for (const maxBytes of [1001, 1002, 1003, 1004]) {
+    const section = store.buildMemorySection(card, cfg, { maxBytes });
+    assert.ok(Buffer.byteLength(section) <= maxBytes);
+    assert.ok(section.isWellFormed());
+    assert.match(section, /起点[\s\S]*终点[\s\S]*notes/);
+  }
+  const byChars = store.buildMemorySection(card, cfg);
+  assert.ok(byChars.isWellFormed());
+  assert.match(byChars, /超出注入预算[\s\S]*notes/);
+  const large = "A".repeat(23650);
+  store.saveCard(card, large);
+  const exhausted = fs.readFileSync(store.globalRulePath, "utf8");
+  assert.ok(exhausted.includes(large));
+  assert.ok(Buffer.byteLength(exhausted) <= 23800);
+  assert.ok(!exhausted.includes("soul-md-memory-start"));
 });
